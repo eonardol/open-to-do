@@ -181,8 +181,17 @@ jobs:
       - name: Pubblica la GitHub Release
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          files=(artifacts/*/*)
+          mapfile -t files < <(find artifacts -type f -print | sort)
+          if ((${#files[@]} == 0)); then
+            echo "Nessun artefatto da pubblicare" >&2
+            exit 1
+          fi
+          printf 'Asset da pubblicare:\n'
+          printf ' - %s\n' "${files[@]}"
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            echo "Rimuovo la bozza incompleta della release $TAG"
+            gh release delete "$TAG" --yes
+          fi
           gh release create "$TAG" "${files[@]}" \
             --verify-tag \
             --title "Open To Do $VERSION" \
