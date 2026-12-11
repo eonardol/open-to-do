@@ -1,0 +1,187 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import tomllib
+          import xml.etree.ElementTree as ET
+
+          cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
+          version = cargo["package"]["version"]
+          tag = os.environ["TAG"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} non allineato alla versione Cargo {version}")
+
+          namespace = {"f": "http://schemas.microsoft.com/appx/manifest/foundation/windows10"}
+          manifest = ET.parse("packaging/windows/AppxManifest.xml")
+          msix_version = manifest.getroot().find("f:Identity", namespace).attrib["Version"]
+          if msix_version != f"{version}.0":
+              raise SystemExit(f"Versione MSIX {msix_version} non allineata a Cargo {version}")
+
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          if not re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.MULTILINE):
+              raise SystemExit(f"Sezione {version} mancante nel changelog")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={version}\n")
+          PY
+
+  linux:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installa dipendenze Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libatk-bridge2.0-dev \
+            libatk1.0-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            libsqlite3-dev \
+            libudev-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-xkb-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+      - name: Installa Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Esegui i test
+        run: cargo test --locked
+      - name: Compila Open To Do
+        run: cargo build --release --locked
+      - name: Prepara il pacchetto Linux
+        run: |
+          set -euo pipefail
+          stage="dist/open-to-do"
+          mkdir -p "$stage"
+          install -m755 target/release/open-to-do "$stage/open-to-do"
+          install -m644 assets/dev.opentodo.OpenToDo.desktop "$stage/dev.opentodo.OpenToDo.desktop"
+          install -m644 assets/icon.svg "$stage/open-to-do.svg"
+          install -m644 assets/icon.png "$stage/open-to-do.png"
+          install -m755 packaging/linux/install.sh "$stage/install.sh"
+          tar -C dist -czf "open-to-do-$VERSION-linux-x86_64.tar.gz" open-to-do
+      - name: Crea AppImage Linux
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fsSL --retry 3 -o "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$tool"
+          VERSION="$VERSION" APPIMAGETOOL="$tool" packaging/linux/build-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            open-to-do-*-linux-x86_64.tar.gz
+            dist/open-to-do-*-linux-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      OPEN_TODO_CERTIFICATE_BASE64: ${{ secrets.OPEN_TODO_CERTIFICATE_BASE64 }}
+      OPEN_TODO_CERTIFICATE_PASSWORD: ${{ secrets.OPEN_TODO_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installa Rust
+        shell: bash
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Compila e crea il pacchetto Windows
+        shell: pwsh
+        run: |
+          if ($env:OPEN_TODO_CERTIFICATE_BASE64) {
+              $certificate = Join-Path $env:RUNNER_TEMP "open-to-do.pfx"
+              try {
+                  [IO.File]::WriteAllBytes($certificate, [Convert]::FromBase64String($env:OPEN_TODO_CERTIFICATE_BASE64))
+                  & .\packaging\windows\package.ps1 -CertificatePath $certificate -CertificatePassword $env:OPEN_TODO_CERTIFICATE_PASSWORD
+              } finally {
+                  Remove-Item $certificate -Force -ErrorAction SilentlyContinue
+              }
+          } else {
+              & .\packaging\windows\package.ps1
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Packaging Windows non riuscito" }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item .\packaging\windows\OpenToDo.msix ".\dist\open-to-do-$env:VERSION-windows-x86_64.msix"
+          Compress-Archive -Path .\target\release\open-to-do.exe -DestinationPath ".\dist\open-to-do-$env:VERSION-windows-x86_64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [verify, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Estrai le note dal changelog
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          match = re.search(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              changelog,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not match:
+              raise SystemExit(f"Sezione {version} mancante nel changelog")
+          notes = f"## Open To Do {version}\n" + match.group(1).strip() + "\n"
+          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
+          PY
+      - name: Pubblica la GitHub Release
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(artifacts/*/*)
+          gh release create "$TAG" "${files[@]}" \
+            --verify-tag \
+            --title "Open To Do $VERSION" \
+            --notes-file release-notes.md

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+APPDIR="${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)}"
+exec "$APPDIR/usr/bin/open-to-do" "$@"

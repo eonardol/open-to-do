@@ -1,0 +1,6 @@
+/target
+*.tmp
+*.local-conflict-*
+/dist/
+/packaging/windows/layout/
+*.msix

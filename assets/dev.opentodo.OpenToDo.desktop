@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Open To Do
+Comment=Gestore di attività locale basato su todo.txt
+Exec=open-to-do
+Icon=open-to-do
+Terminal=false
+Categories=Office;
+Keywords=task;todo;sync;attività;
+StartupWMClass=dev.opentodo.OpenToDo
