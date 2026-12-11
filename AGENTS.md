@@ -75,7 +75,9 @@ cargo check --target x86_64-pc-windows-msvc
 cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 ```
 
-Il warning `GNU compiler is not supported for this target` durante il check Windows proviene da `embed-resource` ed è innocuo in questa fase.
+Il warning `GNU compiler is not supported for this target` durante il check Windows proviene da `embed-resource` ed è innocuo in questa fase. Il cross-check Windows non esegue il linking: errori come `LNK1181` compaiono solo nella build MSVC reale.
+
+La build Linux richiede anche `fontconfig` e `freetype`; il job release installa `libfontconfig1-dev` e `libfreetype-dev`.
 
 Per eseguire l'app con dati temporanei, non usare solo `HOME`: il crate `dirs` rispetta anche `XDG_DATA_HOME` e `XDG_CONFIG_HOME`.
 

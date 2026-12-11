@@ -132,7 +132,7 @@ mod platform {
         },
         core::{HSTRING, PCWSTR},
     };
-    #[link(name = "appmodel")]
+    #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentPackageFullName(length: *mut u32, full_name: *mut u16) -> i32;
     }

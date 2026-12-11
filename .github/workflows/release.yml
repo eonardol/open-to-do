@@ -60,6 +60,8 @@ jobs:
             libatk-bridge2.0-dev \
             libatk1.0-dev \
             libdbus-1-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
             libssl-dev \
             libsqlite3-dev \
             libudev-dev \
