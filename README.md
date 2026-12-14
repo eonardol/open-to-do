@@ -164,10 +164,10 @@ cargo build --release --locked
 curl -fL -o /tmp/appimagetool \
   https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x /tmp/appimagetool
-VERSION=1.0.0 APPIMAGETOOL=/tmp/appimagetool packaging/linux/build-appimage.sh
+VERSION=1.1.0 APPIMAGETOOL=/tmp/appimagetool packaging/linux/build-appimage.sh
 ```
 
-Il file viene creato in `dist/open-to-do-1.0.0-linux-x86_64.AppImage`.
+Il file viene creato in `dist/open-to-do-1.1.0-linux-x86_64.AppImage`.
 
 ## Struttura del progetto
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0] - 2026-12-14
+
+### Modifiche
+
+- Rinnovata l'icona dell'applicazione con una spunta stilizzata, ispirata a Microsoft To Do ma con colori, proporzioni e smussi originali.
+- Aggiornati gli asset Windows (tile MSIX e icona) e il colore di sfondo del pacchetto.
+- La versione portabile per Windows non apre più una finestra console (DOS) all'avvio: il binario usa il sottosistema grafico e la modalità MCP su stdio continua a funzionare.
+
 ## [1.0.0] - 2026-12-11
 
 ### Aggiunte
