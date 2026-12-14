@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.0] - 2026-12-14
+
+### Modifiche
+
+- Rimosso "Apri dettagli" dal menu contestuale delle attività: il pannello dettagli si apre selezionando direttamente l'attività.
+
 ## [1.1.0] - 2026-12-14
 
 ### Modifiche

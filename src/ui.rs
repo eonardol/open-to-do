@@ -1829,14 +1829,12 @@ impl OpenToDoApp {
                     })),
             )
             .context_menu(move |menu, window, cx| {
-                let open_ref = menu_reference.clone();
                 let day_ref = menu_reference.clone();
                 let important_ref = menu_reference.clone();
                 let complete_ref = menu_reference.clone();
                 let delete_ref = menu_reference.clone();
                 let completed = task.completed;
                 let starred = task.starred;
-                let open_view = view.clone();
                 let day_view = view.clone();
                 let important_view = view.clone();
                 let complete_view = view.clone();
@@ -1848,16 +1846,6 @@ impl OpenToDoApp {
                 let move_lists = list_names.clone();
 
                 let menu = menu
-                    .item(
-                        PopupMenuItem::new("Apri dettagli")
-                            .icon(IconName::PanelRight)
-                            .on_click(window.listener_for(
-                                &open_view,
-                                move |this, _, window, cx| {
-                                    this.select_task(open_ref.clone(), window, cx);
-                                },
-                            )),
-                    )
                     .item(
                         PopupMenuItem::new(if in_my_day {
                             "Rimuovi da La mia giornata"

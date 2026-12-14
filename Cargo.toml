@@ -1,6 +1,6 @@
 [package]
 name = "open-to-do"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "Un gestore di attività locale e interoperabile basato su todo.txt"
 license = "MIT"
