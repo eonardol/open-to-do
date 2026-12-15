@@ -303,18 +303,19 @@ impl OpenToDoApp {
         self.update_state = UpdateState::Checking;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = smol::unblock(updates::check_for_update).await;
+            let result =
+                smol::unblock(|| std::panic::catch_unwind(updates::check_for_update)).await;
             this.update(cx, |this, cx| {
                 this.update_state = match result {
-                    Ok(Some(info)) => UpdateState::Available {
+                    Ok(Ok(Some(info))) => UpdateState::Available {
                         current: updates::current_version().to_owned(),
                         latest: info.version,
                         url: info.url,
                     },
-                    Ok(None) => UpdateState::UpToDate {
+                    Ok(Ok(None)) => UpdateState::UpToDate {
                         current: updates::current_version().to_owned(),
                     },
-                    Err(_) => UpdateState::Failed,
+                    _ => UpdateState::Failed,
                 };
                 cx.notify();
             })
@@ -1988,24 +1989,30 @@ impl OpenToDoApp {
         let view_key = self.current_view_key();
         let lang = self.lang;
         let date_format = lang.date_format();
-        let secondary = match (task.due, task.recurrence) {
-            (Some(date), Some(recurrence)) => {
-                format!("{} · {}", date.format(date_format), recurrence.label(lang))
-            }
-            (Some(date), None) => date.format(date_format).to_string(),
-            (None, Some(recurrence)) => recurrence.label(lang),
-            (None, None) if !task.steps.is_empty() => {
-                let done = task.steps.iter().filter(|step| step.completed).count();
-                lang.tf(
-                    Key::StepsProgress,
-                    &[
-                        ("done", &done.to_string()),
-                        ("total", &task.steps.len().to_string()),
-                    ],
-                )
-            }
-            (None, None) => String::new(),
+        let show_my_day_badge = in_my_day && !matches!(self.filter, ViewFilter::MyDay);
+        let schedule = match (task.due, task.recurrence) {
+            (Some(date), Some(recurrence)) => Some(format!(
+                "{} · {}",
+                date.format(date_format),
+                recurrence.label(lang)
+            )),
+            (Some(date), None) => Some(date.format(date_format).to_string()),
+            (None, Some(recurrence)) => Some(recurrence.label(lang)),
+            (None, None) => None,
         };
+        let steps = if task.steps.is_empty() {
+            None
+        } else {
+            let done = task.steps.iter().filter(|step| step.completed).count();
+            Some(lang.tf(
+                Key::StepsProgress,
+                &[
+                    ("done", &done.to_string()),
+                    ("total", &task.steps.len().to_string()),
+                ],
+            ))
+        };
+        let has_metadata = show_my_day_badge || schedule.is_some() || steps.is_some();
 
         let drag = TaskDrag {
             source: reference.clone(),
@@ -2086,15 +2093,39 @@ impl OpenToDoApp {
                             })
                             .child(task.title.clone()),
                     )
-                    .when(!secondary.is_empty(), |this| {
+                    .when(has_metadata, |this| {
                         this.child(
-                            div()
+                            h_flex()
+                                .items_center()
+                                .gap_2()
                                 .text_xs()
-                                .when(overdue, |this| this.text_color(cx.theme().danger))
-                                .when(!overdue, |this| {
-                                    this.text_color(cx.theme().muted_foreground)
+                                .when(show_my_day_badge, |this| {
+                                    this.child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_color(cx.theme().primary)
+                                            .child(Icon::new(IconName::Sun).size_3())
+                                            .child(lang.t(Key::ViewMyDay)),
+                                    )
                                 })
-                                .child(secondary),
+                                .when_some(schedule, |this, schedule| {
+                                    this.child(
+                                        div()
+                                            .when(overdue, |this| {
+                                                this.text_color(cx.theme().danger)
+                                            })
+                                            .when(!overdue, |this| {
+                                                this.text_color(cx.theme().muted_foreground)
+                                            })
+                                            .child(schedule),
+                                    )
+                                })
+                                .when_some(steps, |this, steps| {
+                                    this.child(
+                                        div().text_color(cx.theme().muted_foreground).child(steps),
+                                    )
+                                }),
                         )
                     }),
             )

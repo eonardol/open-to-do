@@ -50,11 +50,17 @@ pub fn current_version() -> &'static str {
 pub fn check_for_update() -> Result<Option<UpdateInfo>> {
     install_crypto_provider();
 
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
-        .user_agent(USER_AGENT)
-        .build()
-        .into();
+        .user_agent(USER_AGENT);
+    #[cfg(windows)]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    let agent: ureq::Agent = config.build().into();
     let mut response = agent
         .get(LATEST_RELEASE_URL)
         .header("Accept", "application/vnd.github+json")

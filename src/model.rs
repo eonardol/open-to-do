@@ -225,3 +225,20 @@ impl ViewFilter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn my_day_view_only_matches_today() {
+        let mut task = Task::new("Prepare release");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let tomorrow = today + Duration::days(1);
+        task.my_day = Some(today);
+        let list = TaskList::default_list();
+
+        assert!(ViewFilter::MyDay.matches(&task, &list, today));
+        assert!(!ViewFilter::MyDay.matches(&task, &list, tomorrow));
+    }
+}

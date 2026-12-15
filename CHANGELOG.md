@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.1] - 2026-12-15
+
+### Fixed
+
+- Windows: fixed a crash a few seconds after startup caused by the update check using ureq's default Rustls provider while the Windows build only enabled native-tls; the update check now explicitly uses native-tls with the Windows certificate store and is guarded against panics.
+
+### Added
+
+- Tasks that belong to My Day now show a sun icon and “My Day” label below the title when viewing another list or smart view, alongside due date, recurrence and step progress metadata.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
