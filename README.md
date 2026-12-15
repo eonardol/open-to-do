@@ -1,58 +1,70 @@
 # Open To Do
 
-Open To Do è un'applicazione desktop locale per gestire attività e liste, pensata come alternativa a Microsoft To Do ma basata su file `todo.txt` e Markdown leggibili e modificabili anche con altri programmi.
+Open To Do is a local desktop application for managing tasks and lists, designed as an alternative to Microsoft To Do while storing everything in plain `todo.txt` and Markdown files that other programs can read and edit.
 
-I dati restano sul computer: non servono account, non c'è un backend proprietario e non viene inviato nulla in rete.
+![Open To Do main window](docs/screenshot.png)
 
-## Caratteristiche
+Your data stays on your computer: no account is required and there is no proprietary backend. The only network request is the optional update check against GitHub Releases, which sends no personal data or telemetry.
 
-- liste personalizzate e lista predefinita “Attività”;
-- viste intelligenti: La mia giornata, Importante, Pianificato e Tutte le attività;
-- creazione, modifica, completamento ed eliminazione delle attività;
-- scadenze, ricorrenze, note e passaggi;
-- spostamento delle attività tra liste;
-- ricerca su titolo e note;
-- ordinamento manuale con drag and drop;
-- importazione automatica delle modifiche fatte ai file dall'esterno;
-- tema chiaro e scuro;
-- badge delle scadenze su Linux/KDE e Windows;
-- backup completi, export portabili e ripristino verificato in ZIP;
-- server MCP locale in sola lettura per assistenti e client compatibili;
-- compatibilità con le installazioni precedenti dell'app.
+## Features
 
-## Piattaforme
+- custom lists and the default “Attività” list;
+- smart views: My Day, Important, Planned and All tasks;
+- create, edit, complete and delete tasks;
+- due dates, recurrence, notes and steps;
+- move tasks between lists;
+- search across titles and notes;
+- manual ordering with drag and drop;
+- automatic import of external file changes;
+- light and dark theme;
+- due-date badge on Linux/KDE and Windows;
+- full backups, portable exports and verified restore from ZIP;
+- local read-only MCP server for compatible assistants and clients;
+- interface localized in English, Italian, Spanish, German and French;
+- lightweight update check through GitHub Releases;
+- compatibility with data from previous installations.
 
-Linux è la piattaforma principale e viene usata su KDE Wayland. Windows è supportato a livello di build e packaging, ma il runtime e il pacchetto MSIX non sono ancora stati provati su una macchina Windows reale.
+## Languages
 
-## Installazione
+The interface detects the system language among Italian, Spanish, English, German and French, falling back to English for other languages. You can force a language with the `OPEN_TO_DO_LANG` environment variable, for example `OPEN_TO_DO_LANG=de`.
+
+## Updates
+
+By default, Open To Do checks the public GitHub Releases API once at startup and shows the result in the Settings window, where you can also run the check manually or open the release page. Automatic checks can be disabled from Settings → Updates; the manual check remains available. When offline, the check fails silently without blocking the app.
+
+## Platforms
+
+Linux is the primary platform and is used on KDE Wayland. Windows is supported for builds and packaging, but the runtime and the MSIX package have not yet been tested on a real Windows machine.
+
+## Installation
 
 ### AppImage (Linux)
 
-Dalla pagina delle release scarica `open-to-do-X.Y.Z-linux-x86_64.AppImage`, poi:
+Download `open-to-do-X.Y.Z-linux-x86_64.AppImage` from the releases page, then:
 
 ```bash
 chmod +x open-to-do-X.Y.Z-linux-x86_64.AppImage
 ./open-to-do-X.Y.Z-linux-x86_64.AppImage
 ```
 
-L'AppImage non richiede installazione. Se il sistema non dispone di FUSE, avviala con:
+The AppImage does not require installation. If your system does not provide FUSE, run it with:
 
 ```bash
 ./open-to-do-X.Y.Z-linux-x86_64.AppImage --appimage-extract-and-run
 ```
 
-Per integrarla nel menu applicazioni puoi usare uno strumento compatibile con AppImage oppure il desktop entry incluso nell'archivio Linux. L'integrazione è necessaria anche per visualizzare il badge delle scadenze su KDE.
+To integrate it into the application menu, use a tool compatible with AppImage or the desktop entry included in the Linux archive. Integration is also required to display the due-date badge on KDE.
 
-### Archivio Linux
+### Linux archive
 
-In alternativa puoi usare `open-to-do-X.Y.Z-linux-x86_64.tar.gz`, che contiene binario, desktop entry, icone e script di installazione:
+Alternatively, use `open-to-do-X.Y.Z-linux-x86_64.tar.gz`, which contains the binary, desktop entry, icons and installation script:
 
 ```bash
 tar -xzf open-to-do-X.Y.Z-linux-x86_64.tar.gz
 ./open-to-do/install.sh
 ```
 
-Il percorso predefinito è `$HOME/.local`. Un altro prefisso può essere passato come primo argomento:
+The default prefix is `$HOME/.local`. A different prefix can be passed as the first argument:
 
 ```bash
 ./open-to-do/install.sh /tmp/open-to-do-prefix
@@ -60,84 +72,84 @@ Il percorso predefinito è `$HOME/.local`. Un altro prefisso può essere passato
 
 ### Windows
 
-- `open-to-do-X.Y.Z-windows-x86_64.zip`: eseguibile portabile.
-- `open-to-do-X.Y.Z-windows-x86_64.msix`: pacchetto MSIX, installabile solo se firmato con un certificato attendibile sul computer di destinazione.
+- `open-to-do-X.Y.Z-windows-x86_64.zip`: portable executable.
+- `open-to-do-X.Y.Z-windows-x86_64.msix`: MSIX package, installable only if signed with a trusted certificate on the destination computer.
 
-## Dati e privacy
+## Data and privacy
 
-I percorsi predefiniti sono:
+Default paths:
 
-- Linux, dati: `$XDG_DATA_HOME/OpenToDo/Liste`, normalmente `~/.local/share/OpenToDo/Liste`;
-- Linux, impostazioni: `$XDG_CONFIG_HOME/OpenToDo/settings.json`;
-- Windows, dati: `%LOCALAPPDATA%\OpenToDo\Liste`;
-- Windows, impostazioni: `%LOCALAPPDATA%\OpenToDo\settings.json`.
+- Linux data: `$XDG_DATA_HOME/OpenToDo/Liste`, normally `~/.local/share/OpenToDo/Liste`;
+- Linux settings: `$XDG_CONFIG_HOME/OpenToDo/settings.json`;
+- Windows data: `%LOCALAPPDATA%\OpenToDo\Liste`;
+- Windows settings: `%LOCALAPPDATA%\OpenToDo\settings.json`.
 
-La cartella dati può essere cambiata dalla finestra Impostazioni. Può essere una cartella già sincronizzata con un servizio esterno.
+The data folder can be changed from the Settings window. It may be a folder already synchronized by an external service.
 
-Nella cartella dati:
+Inside the data folder:
 
-- `<Lista>.txt` contiene le attività in formato `todo.txt`;
-- `<Lista>.notes.md` contiene note e passaggi indicizzati per ID;
-- `ordering.json` conserva l'ordinamento manuale delle viste intelligenti;
-- `.trash/` raccoglie le liste eliminate;
-- i file `.local-conflict-<timestamp>.*` sono copie di sicurezza create in caso di modifica concorrente.
+- `<List>.txt` stores tasks in `todo.txt` format;
+- `<List>.notes.md` stores notes and steps indexed by task ID;
+- `ordering.json` keeps the manual ordering of smart views;
+- `.trash/` contains deleted lists;
+- `.local-conflict-<timestamp>.*` files are safety copies created during concurrent edits.
 
-Le installazioni precedenti che usavano il nome Giorno vengono lette automaticamente se `OpenToDo` è ancora vuota. I nuovi salvataggi usano sempre i percorsi `OpenToDo`.
+Previous installations that used the name Giorno are read automatically when `OpenToDo` is still empty. New saves always use the `OpenToDo` paths.
 
-### Backup, export e ripristino
+### Backup, export and restore
 
-- Il **backup completo** include tutti i file gestiti, compresi `.trash` e le copie di conflitto.
-- L'**export portabile** include solo dati e impostazioni utili per il trasferimento.
-- Il **ripristino** accetta solo una cartella nuova o vuota e non sovrascrive mai la cartella dati attiva.
+- A **full backup** includes all managed files, including `.trash` and conflict copies.
+- A **portable export** includes only data and settings useful for migration.
+- **Restore** accepts only a new or empty folder and never overwrites the active data folder.
 
-Gli archivi sono ZIP con manifest e checksum SHA-256; sono accettati anche gli archivi legacy con manifest `giorno-backup`.
+Archives are ZIP files with a manifest and SHA-256 checksums; legacy archives with the `giorno-backup` manifest are also accepted.
 
-## Server MCP
+## MCP server
 
-Open To Do include un server [MCP](https://modelcontextprotocol.io/) locale in sola lettura, avviabile dallo stesso binario o dalla stessa AppImage:
+Open To Do includes a local read-only [MCP](https://modelcontextprotocol.io/) server that can be started from the same binary or AppImage:
 
 ```bash
 open-to-do --mcp
 ```
 
-Il server comunica su `stdin`/`stdout`, non apre porte e non invia dati in rete. Usa la cartella dati configurata nell'app; per indicarne un'altra:
+The server communicates over `stdin`/`stdout`, opens no ports and sends no data over the network. It uses the data folder configured in the app; to point it elsewhere:
 
 ```bash
-open-to-do --mcp --data-dir /percorso/alla/cartella/dati
+open-to-do --mcp --data-dir /path/to/data/folder
 ```
 
-Tool disponibili:
+Available tools:
 
-- `list_lists`: elenca le liste con conteggi di attività aperte, completate, scadute, per “La mia giornata” e “Importante”;
-- `list_tasks`: filtra per lista, vista, testo e stato di completamento;
-- `get_task`: restituisce tutti i dettagli di un'attività, comprese note e passaggi.
+- `list_lists`: lists lists with counts of open, completed, due, overdue, My Day and Important tasks;
+- `list_tasks`: filters by list, view, text and completion state;
+- `get_task`: returns full task details including notes and steps.
 
-La modalità MCP non crea, modifica o elimina file. Ogni chiamata rilegge i dati correnti, quindi le modifiche fatte nell'app sono visibili senza riavviare il server. Il server non invia dati in rete; i risultati vengono consegnati al client MCP che hai configurato.
+MCP mode never creates, modifies or deletes files. Every call re-reads current data, so changes made in the app are visible without restarting the server. The server does not send data over the network; results are returned to the MCP client you configured.
 
-Esempio di configurazione per un client MCP:
+Example configuration for an MCP client:
 
 ```json
 {
   "mcpServers": {
     "open-to-do": {
-      "command": "/home/tuo-utente/.local/bin/open-to-do",
+      "command": "/home/your-user/.local/bin/open-to-do",
       "args": ["--mcp"]
     }
   }
 }
 ```
 
-Con l'AppImage puoi usare il percorso del file `.AppImage` come `command` e aggiungere `"--mcp"` negli argomenti.
+With the AppImage, use the `.AppImage` file path as `command` and add `"--mcp"` to the arguments.
 
-## Sviluppo
+## Development
 
-Requisiti:
+Requirements:
 
-- Rust, versione fissata da `rust-toolchain.toml` (1.100.1);
-- `pkg-config` e le dipendenze native elencate in `.github/workflows/release.yml`;
-- su Linux, un ambiente grafico Wayland o X11.
+- Rust, version pinned by `rust-toolchain.toml` (1.100.1);
+- `pkg-config` and the native dependencies listed in `.github/workflows/release.yml`;
+- on Linux, a Wayland or X11 desktop environment.
 
-Comandi principali:
+Main commands:
 
 ```bash
 cargo fmt --all
@@ -146,7 +158,7 @@ cargo test
 cargo build --release --locked
 ```
 
-Per avviare l'app con dati temporanei:
+To run the app with temporary data:
 
 ```bash
 mkdir -p /tmp/open-to-do-home/.local/share/OpenToDo/Liste
@@ -157,41 +169,42 @@ XDG_CONFIG_HOME=/tmp/open-to-do-home/.config \
 cargo run
 ```
 
-### Creare un'AppImage localmente
+### Building an AppImage locally
 
 ```bash
 cargo build --release --locked
 curl -fL -o /tmp/appimagetool \
   https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x /tmp/appimagetool
-VERSION=1.2.0 APPIMAGETOOL=/tmp/appimagetool packaging/linux/build-appimage.sh
+VERSION=1.3.0 APPIMAGETOOL=/tmp/appimagetool packaging/linux/build-appimage.sh
 ```
 
-Il file viene creato in `dist/open-to-do-1.2.0-linux-x86_64.AppImage`.
+The file is created at `dist/open-to-do-1.3.0-linux-x86_64.AppImage`.
 
-## Struttura del progetto
+## Project structure
 
-| Percorso | Contenuto |
+| Path | Contents |
 | --- | --- |
-| `src/` | modello, persistenza, UI, badge, trasferimento dati e server MCP |
-| `assets/` | desktop entry, icone e risorse Windows |
-| `packaging/linux/` | installazione locale, `AppRun` e build AppImage |
-| `packaging/windows/` | manifest MSIX, asset e script PowerShell |
-| `.github/workflows/release.yml` | build e pubblicazione delle release |
-| `CHANGELOG.md` | cronologia delle versioni |
-| `RELEASING.md` | procedura di release |
-| `AGENTS.md` | note tecniche e vincoli di progetto |
+| `src/` | model, storage, UI, badge, data transfer, i18n, updates and MCP server |
+| `assets/` | desktop entry, icons and Windows resources |
+| `docs/` | documentation assets such as screenshots |
+| `packaging/linux/` | local installation, `AppRun` and AppImage build |
+| `packaging/windows/` | MSIX manifest, assets and PowerShell script |
+| `.github/workflows/release.yml` | build and release publication |
+| `CHANGELOG.md` | version history |
+| `RELEASING.md` | release procedure |
+| `AGENTS.md` | technical notes and project constraints |
 
-## Limiti attuali
+## Current limitations
 
-- non esistono account, sincronizzazione cloud proprietaria o merge automatico dei conflitti;
-- non è supportato il rename delle liste;
-- la ricerca considera titolo e note, non i passaggi;
-- il packaging Windows e il badge nativo Windows devono ancora essere verificati su hardware reale;
-- il badge Linux richiede un ambiente che supporti `com.canonical.Unity.LauncherEntry`, come KDE;
-- l'AppImage usa le librerie grafiche e di sistema della distribuzione host;
-- il server MCP è attualmente in sola lettura: creazione, modifica e completamento arriveranno in un secondo momento.
+- there are no accounts, proprietary cloud sync or automatic conflict merge;
+- list renaming is not supported;
+- search covers titles and notes, not steps;
+- Windows packaging and the native Windows badge still need testing on real hardware;
+- the Linux badge requires an environment supporting `com.canonical.Unity.LauncherEntry`, such as KDE;
+- the AppImage uses the host distribution's graphics and system libraries;
+- the MCP server is currently read-only: task creation, editing and completion are planned for a later release.
 
-## Licenza
+## License
 
-Open To Do è distribuito con licenza MIT.
+Open To Do is distributed under the MIT license.

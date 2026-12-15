@@ -4,13 +4,18 @@
 mod ui;
 
 use gpui_kit::*;
+use open_to_do::i18n::{self, Key, Lang, trf};
 use ui::OpenToDoApp;
 
 fn main() {
+    i18n::set_language(Lang::detect());
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--mcp") {
         if let Err(error) = open_to_do::mcp::run_from_args(&args) {
-            eprintln!("Errore server MCP: {error:#}");
+            eprintln!(
+                "{}",
+                trf(Key::McpServerError, &[("error", &format!("{error:#}"))])
+            );
             std::process::exit(1);
         }
         return;

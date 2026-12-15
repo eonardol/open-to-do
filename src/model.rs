@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use chrono::{Duration, Local, Months, NaiveDate};
 use uuid::Uuid;
 
+use crate::i18n::{Key, Lang};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub title: String,
@@ -54,17 +56,16 @@ impl Recurrence {
         }
     }
 
-    pub fn label(self) -> String {
-        let (n, singular, plural) = match self {
-            Self::Daily(n) => (n, "giorno", "giorni"),
-            Self::Weekly(n) => (n, "settimana", "settimane"),
-            Self::Monthly(n) => (n, "mese", "mesi"),
-            Self::Yearly(n) => (n, "anno", "anni"),
-        };
-        if n == 1 {
-            format!("Ogni {singular}")
-        } else {
-            format!("Ogni {n} {plural}")
+    pub fn label(self, lang: Lang) -> String {
+        match self {
+            Self::Daily(1) => lang.t(Key::RecurrenceEveryDay).to_owned(),
+            Self::Weekly(1) => lang.t(Key::RecurrenceEveryWeek).to_owned(),
+            Self::Monthly(1) => lang.t(Key::RecurrenceEveryMonth).to_owned(),
+            Self::Yearly(1) => lang.t(Key::RecurrenceEveryYear).to_owned(),
+            Self::Daily(n) => lang.tf(Key::RecurrenceEveryNDays, &[("n", &n.to_string())]),
+            Self::Weekly(n) => lang.tf(Key::RecurrenceEveryNWeeks, &[("n", &n.to_string())]),
+            Self::Monthly(n) => lang.tf(Key::RecurrenceEveryNMonths, &[("n", &n.to_string())]),
+            Self::Yearly(n) => lang.tf(Key::RecurrenceEveryNYears, &[("n", &n.to_string())]),
         }
     }
 
@@ -204,13 +205,13 @@ pub enum ViewFilter {
 }
 
 impl ViewFilter {
-    pub fn title(&self) -> &str {
+    pub fn title(&self, lang: Lang) -> String {
         match self {
-            Self::MyDay => "La mia giornata",
-            Self::Important => "Importante",
-            Self::Planned => "Pianificato",
-            Self::All => "Attività",
-            Self::List(name) => name,
+            Self::MyDay => lang.t(Key::ViewMyDay).to_owned(),
+            Self::Important => lang.t(Key::ViewImportant).to_owned(),
+            Self::Planned => lang.t(Key::ViewPlanned).to_owned(),
+            Self::All => lang.t(Key::ViewAll).to_owned(),
+            Self::List(name) => name.clone(),
         }
     }
 

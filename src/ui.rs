@@ -21,21 +21,31 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use open_to_do::{
-    AppSettings, BadgeService, DEFAULT_LIST_FILE_NAME, Ordering, Recurrence, Step, Storage, Task,
-    TaskList, ViewFilter, ViewOrdering, due_badge_count, move_item_before,
+    AppSettings, BadgeService, DEFAULT_LIST_FILE_NAME, Key, Lang, Ordering, Recurrence, Step,
+    Storage, Task, TaskList, ViewFilter, ViewOrdering, due_badge_count, move_item_before,
     transfer::{
         ArchiveKind, ArchiveOptions, ArchivePreview, create_archive, inspect_archive,
         restore_archive,
     },
+    updates::{self, UpdateState},
 };
 
-const RECURRENCES: [&str; 5] = [
-    "Nessuna ripetizione",
-    "Ogni giorno",
-    "Ogni settimana",
-    "Ogni mese",
-    "Ogni anno",
-];
+fn archive_kind_label(kind: ArchiveKind, lang: Lang) -> &'static str {
+    match kind {
+        ArchiveKind::Backup => lang.t(Key::ArchiveKindBackup),
+        ArchiveKind::Export => lang.t(Key::ArchiveKindExport),
+    }
+}
+
+fn recurrence_options(lang: Lang) -> [&'static str; 5] {
+    [
+        lang.t(Key::RecurrenceNone),
+        lang.t(Key::RecurrenceEveryDay),
+        lang.t(Key::RecurrenceEveryWeek),
+        lang.t(Key::RecurrenceEveryMonth),
+        lang.t(Key::RecurrenceEveryYear),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TaskRef {
@@ -83,6 +93,9 @@ pub struct OpenToDoApp {
     selected: Option<TaskRef>,
     show_completed: bool,
     dark_theme: bool,
+    lang: Lang,
+    auto_check_updates: bool,
+    update_state: UpdateState,
     status: String,
     quick_add: Entity<InputState>,
     search: Entity<InputState>,
@@ -105,7 +118,9 @@ pub struct OpenToDoApp {
 impl OpenToDoApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = AppSettings::load();
+        let lang = open_to_do::i18n::current();
         let dark_theme = settings.dark_theme;
+        let auto_check_updates = settings.check_updates;
         Theme::change(
             if dark_theme {
                 ThemeMode::Dark
@@ -116,9 +131,12 @@ impl OpenToDoApp {
             cx,
         );
         let mut storage = Storage::open(settings.storage_root.clone()).unwrap_or_else(|error| {
-            eprintln!("Errore apertura archivio: {error:#}");
-            Storage::open(open_to_do::storage::fallback_storage_root())
-                .expect("impossibile aprire l'archivio locale")
+            eprintln!(
+                "{}",
+                open_to_do::i18n::trf(Key::ArchiveOpenError, &[("error", &format!("{error:#}"))])
+            );
+            let fatal_error = open_to_do::i18n::tr(Key::ArchiveOpenFatal);
+            Storage::open(open_to_do::storage::fallback_storage_root()).expect(fatal_error)
         });
         let lists = storage.load_lists().unwrap_or_default();
         let ordering = storage.load_ordering().unwrap_or_default();
@@ -128,20 +146,28 @@ impl OpenToDoApp {
             .unwrap_or(ViewFilter::All);
 
         let quick_add =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Aggiungi un'attività…"));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Cerca…"));
-        let new_list = cx.new(|cx| InputState::new(window, cx).placeholder("Nuova lista…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::AddTaskPlaceholder)));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::SearchPlaceholder)));
+        let new_list =
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::NewListPlaceholder)));
         let new_step =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Aggiungi un passaggio…"));
-        let detail_title = cx.new(|cx| InputState::new(window, cx).placeholder("Titolo attività"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::AddStepPlaceholder)));
+        let detail_title =
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::TaskTitlePlaceholder)));
         let detail_due = cx.new(|cx| DatePickerState::new(window, cx).date_format("%Y-%m-%d"));
         let detail_notes = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(5)
-                .placeholder("Aggiungi una nota…")
+                .placeholder(lang.t(Key::NotePlaceholder))
         });
         let recurrence = cx.new(|cx| {
-            SelectState::new(RECURRENCES.to_vec(), Some(IndexPath::default()), window, cx)
+            SelectState::new(
+                recurrence_options(lang).to_vec(),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
         });
 
         let mut subscriptions = Vec::new();
@@ -201,8 +227,9 @@ impl OpenToDoApp {
             cx.subscribe_in(&recurrence, window, |this, _, event, _, cx| {
                 let SelectEvent::Confirm(value) = event;
                 if !this.syncing_details {
+                    let options = recurrence_options(this.lang);
                     let index = value.map_or(0, |selected| {
-                        RECURRENCES
+                        options
                             .iter()
                             .position(|candidate| *candidate == selected)
                             .unwrap_or(0)
@@ -221,7 +248,10 @@ impl OpenToDoApp {
             selected: None,
             show_completed: false,
             dark_theme,
-            status: "Pronto".into(),
+            lang,
+            auto_check_updates,
+            update_state: UpdateState::Idle,
+            status: lang.t(Key::Ready).to_owned(),
             quick_add,
             search,
             new_list,
@@ -241,7 +271,56 @@ impl OpenToDoApp {
         };
         app.refresh_badge();
         app.start_watcher(cx);
+        if app.auto_check_updates {
+            app.check_updates(cx);
+        }
         app
+    }
+
+    fn t(&self, key: Key) -> &'static str {
+        self.lang.t(key)
+    }
+
+    fn tf(&self, key: Key, args: &[(&str, &str)]) -> String {
+        self.lang.tf(key, args)
+    }
+
+    fn persist_settings(&mut self) {
+        let settings = AppSettings {
+            storage_root: self.storage.root().to_path_buf(),
+            dark_theme: self.dark_theme,
+            check_updates: self.auto_check_updates,
+        };
+        if let Err(error) = settings.save() {
+            self.status = self.tf(Key::SettingSaveError, &[("error", &error.to_string())]);
+        }
+    }
+
+    fn check_updates(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.update_state, UpdateState::Checking) {
+            return;
+        }
+        self.update_state = UpdateState::Checking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = smol::unblock(updates::check_for_update).await;
+            this.update(cx, |this, cx| {
+                this.update_state = match result {
+                    Ok(Some(info)) => UpdateState::Available {
+                        current: updates::current_version().to_owned(),
+                        latest: info.version,
+                        url: info.url,
+                    },
+                    Ok(None) => UpdateState::UpToDate {
+                        current: updates::current_version().to_owned(),
+                    },
+                    Err(_) => UpdateState::Failed,
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn refresh_badge(&mut self) {
@@ -267,15 +346,17 @@ impl OpenToDoApp {
                             this.save_detail_text(cx);
                             match this.storage.load_lists() {
                                 Ok(lists) => {
+                                    let lang = this.lang;
                                     this.lists = lists;
                                     this.status = match this.storage.load_ordering() {
                                         Ok(ordering) => {
                                             this.ordering = ordering;
-                                            "Modifiche esterne sincronizzate".into()
+                                            lang.t(Key::ExternalSynced).to_owned()
                                         }
-                                        Err(error) => {
-                                            format!("Errore lettura ordinamento: {error:#}")
-                                        }
+                                        Err(error) => lang.tf(
+                                            Key::OrderingReadError,
+                                            &[("error", &format!("{error:#}"))],
+                                        ),
                                     };
                                     if this.selected_task().is_some() {
                                         this.sync_detail_inputs(window, cx);
@@ -286,12 +367,18 @@ impl OpenToDoApp {
                                     this.refresh_badge();
                                 }
                                 Err(error) => {
-                                    this.status = format!("Errore ricaricamento: {error:#}")
+                                    let lang = this.lang;
+                                    this.status = lang
+                                        .tf(Key::ReloadError, &[("error", &format!("{error:#}"))]);
                                 }
                             }
                         }
-                        Ok(false) => {}
-                        Err(error) => this.status = format!("Errore sincronizzazione: {error:#}"),
+                        Ok(false) => return,
+                        Err(error) => {
+                            let lang = this.lang;
+                            this.status =
+                                lang.tf(Key::SyncError, &[("error", &format!("{error:#}"))]);
+                        }
                     }
                     cx.notify();
                 });
@@ -382,7 +469,7 @@ impl OpenToDoApp {
             return true;
         };
         if title.is_empty() {
-            self.status = "Il titolo non può essere vuoto".into();
+            self.status = self.t(Key::TitleEmpty).to_owned();
             cx.notify();
             return false;
         }
@@ -400,7 +487,7 @@ impl OpenToDoApp {
             return;
         }
         let Some(mut list) = self.target_list() else {
-            self.status = "Crea prima una lista".into();
+            self.status = self.t(Key::CreateListFirst).to_owned();
             cx.notify();
             return;
         };
@@ -416,12 +503,13 @@ impl OpenToDoApp {
             id: task.id.clone(),
         };
         list.tasks.push(task);
-        self.persist_list(list, cx);
-        self.selected = Some(reference);
-        self.sync_detail_inputs(window, cx);
-        self.quick_add.update(cx, |state, cx| {
-            state.set_value("", window, cx);
-        });
+        if self.persist_list(list, cx) {
+            self.selected = Some(reference);
+            self.sync_detail_inputs(window, cx);
+            self.quick_add.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+            });
+        }
     }
 
     fn target_list(&self) -> Option<TaskList> {
@@ -434,7 +522,7 @@ impl OpenToDoApp {
         }
         self.lists
             .iter()
-            .find(|list| list.file_name == "Attività.txt")
+            .find(|list| list.file_name == DEFAULT_LIST_FILE_NAME)
             .or_else(|| self.lists.first())
             .cloned()
     }
@@ -446,7 +534,7 @@ impl OpenToDoApp {
                 self.filter = ViewFilter::List(list.file_name.clone());
                 self.selected = None;
                 self.detail_loaded = None;
-                self.status = format!("Lista {} creata", list.name);
+                self.status = self.tf(Key::ListCreated, &[("name", &list.name)]);
                 self.lists = self.storage.load_lists().unwrap_or_default();
                 self.new_list.update(cx, |state, cx| {
                     state.set_value("", window, cx);
@@ -582,10 +670,15 @@ impl OpenToDoApp {
             self.detail_loaded = None;
         }
         let mut ordering = self.ordering.clone();
+        let mut ordering_changed = false;
         for view in ordering.views.values_mut() {
+            let before = view.task_ids.len();
             view.task_ids.retain(|id| id != &reference.id);
+            ordering_changed |= view.task_ids.len() != before;
         }
-        self.persist_ordering(ordering, cx);
+        if ordering_changed {
+            self.persist_ordering(ordering, cx);
+        }
         cx.notify();
     }
 
@@ -631,7 +724,7 @@ impl OpenToDoApp {
                     });
                     self.detail_loaded = self.selected.clone();
                 }
-                self.status = format!("Attività spostata in {destination_name}");
+                self.status = self.tf(Key::TaskMoved, &[("name", &destination_name)]);
             }
             Err(error) => {
                 self.status = format!("{error:#}");
@@ -650,16 +743,17 @@ impl OpenToDoApp {
             picker
         });
         let view = cx.entity();
+        let lang = self.lang;
         window.open_dialog(cx, move |dialog, _, _| {
             let picker = picker.clone();
             let reference = reference.clone();
             let view = view.clone();
             dialog
-                .title("Seleziona la scadenza")
+                .title(lang.t(Key::SelectDueTitle))
                 .child(
                     div().w(px(360.)).child(
                         DatePicker::new(&picker)
-                            .placeholder("Seleziona una data…")
+                            .placeholder(lang.t(Key::SelectDatePlaceholder))
                             .cleanable(true),
                     ),
                 )
@@ -678,7 +772,7 @@ impl OpenToDoApp {
             return;
         };
         if file_name == DEFAULT_LIST_FILE_NAME {
-            self.status = "La lista predefinita Attività non può essere eliminata".into();
+            self.status = self.t(Key::DefaultListUndeletable).to_owned();
             cx.notify();
             return;
         }
@@ -693,16 +787,17 @@ impl OpenToDoApp {
         let name = list.name;
         let file_name = list.file_name;
         let view = cx.entity();
+        let lang = self.lang;
         window.open_alert_dialog(cx, move |alert, _, _| {
             let view = view.clone();
             let file_name = file_name.clone();
             alert
-                .title(format!("Eliminare la lista “{name}”?"))
-                .description("La lista e i suoi passaggi verranno spostati nella cartella .trash.")
+                .title(lang.tf(Key::DeleteListTitle, &[("name", &name)]))
+                .description(lang.t(Key::DeleteListDescription))
                 .icon(Icon::new(IconName::Delete))
                 .confirm()
-                .ok_text("Elimina")
-                .cancel_text("Annulla")
+                .ok_text(lang.t(Key::Delete))
+                .cancel_text(lang.t(Key::Cancel))
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     view.update(cx, |this, cx| {
@@ -730,7 +825,7 @@ impl OpenToDoApp {
                         .unwrap_or(ViewFilter::All);
                     self.selected = None;
                     self.detail_loaded = None;
-                    self.status = "Lista spostata nella cartella .trash".into();
+                    self.status = self.t(Key::ListDeleted).to_owned();
                 }
                 Err(error) => self.status = format!("{error:#}"),
             }
@@ -743,7 +838,7 @@ impl OpenToDoApp {
         let saved = match self.storage.save_list(&list) {
             Ok(()) => {
                 self.replace_list(list);
-                self.status = "Salvato".into();
+                self.status = self.t(Key::Saved).to_owned();
                 true
             }
             Err(error) => {
@@ -773,7 +868,7 @@ impl OpenToDoApp {
         match self.storage.save_ordering(&ordering) {
             Ok(()) => {
                 self.ordering = ordering;
-                self.status = "Ordine salvato".into();
+                self.status = self.t(Key::OrderSaved).to_owned();
             }
             Err(error) => {
                 self.status = format!("{error:#}");
@@ -787,9 +882,20 @@ impl OpenToDoApp {
         if !self.save_detail_text(cx) {
             return;
         }
+        let lang = self.lang;
         let view = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let (dark_theme, root, busy, include_recovery, apply_theme, status, preview) = {
+            let (
+                dark_theme,
+                root,
+                busy,
+                include_recovery,
+                apply_theme,
+                status,
+                preview,
+                update_state,
+                auto_check_updates,
+            ) = {
                 let app = view.read(cx);
                 (
                     app.dark_theme,
@@ -799,6 +905,8 @@ impl OpenToDoApp {
                     app.apply_imported_theme,
                     app.transfer_status.clone(),
                     app.transfer_preview.clone(),
+                    app.update_state.clone(),
+                    app.auto_check_updates,
                 )
             };
             let preview_text = preview.map(|preview| {
@@ -807,9 +915,17 @@ impl OpenToDoApp {
                 } else {
                     format!(" — {}", preview.warnings.join("; "))
                 };
-                format!(
-                    "Ultimo archivio verificato: {} liste, {} attività, {} file{warnings}",
-                    preview.list_count, preview.task_count, preview.file_count
+                let lists = preview.list_count.to_string();
+                let tasks = preview.task_count.to_string();
+                let files = preview.file_count.to_string();
+                lang.tf(
+                    Key::LastArchiveVerified,
+                    &[
+                        ("lists", &lists),
+                        ("tasks", &tasks),
+                        ("files", &files),
+                        ("warnings", &warnings),
+                    ],
                 )
             });
             let theme_view = view.clone();
@@ -819,8 +935,45 @@ impl OpenToDoApp {
             let restore_view = view.clone();
             let recovery_view = view.clone();
             let imported_theme_view = view.clone();
+            let check_updates_view = view.clone();
+            let auto_updates_view = view.clone();
+            let update_checking = matches!(update_state, UpdateState::Checking);
+            let update_status = match update_state {
+                UpdateState::Idle | UpdateState::Checking => div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(lang.t(Key::UpdateChecking))
+                    .into_any_element(),
+                UpdateState::UpToDate { current } => div()
+                    .text_sm()
+                    .child(lang.tf(Key::UpdateUpToDate, &[("version", &current)]))
+                    .into_any_element(),
+                UpdateState::Available { latest, url, .. } => v_flex()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(lang.tf(Key::UpdateAvailable, &[("version", &latest)])),
+                    )
+                    .child(
+                        Button::new("open-release")
+                            .primary()
+                            .icon(IconName::ExternalLink)
+                            .label(lang.t(Key::OpenReleasePage))
+                            .on_click(move |_, _, cx| {
+                                cx.open_url(&url);
+                            }),
+                    )
+                    .into_any_element(),
+                UpdateState::Failed => div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(lang.t(Key::UpdateError))
+                    .into_any_element(),
+            };
             dialog
-                .title("Impostazioni")
+                .title(lang.t(Key::Settings))
                 .w(px(620.))
                 .overlay_closable(!busy)
                 .keyboard(!busy)
@@ -837,7 +990,7 @@ impl OpenToDoApp {
                                 .child(
                                     v_flex()
                                         .gap_3()
-                                        .child(div().font_semibold().child("Aspetto"))
+                                        .child(div().font_semibold().child(lang.t(Key::Appearance)))
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -846,15 +999,17 @@ impl OpenToDoApp {
                                                 .child(
                                                     v_flex()
                                                         .gap_1()
-                                                        .child("Tema dell'applicazione")
+                                                        .child(lang.t(Key::AppTheme))
                                                         .child(
                                                             div()
                                                                 .text_xs()
-                                                                .text_color(cx.theme().muted_foreground)
+                                                                .text_color(
+                                                                    cx.theme().muted_foreground,
+                                                                )
                                                                 .child(if dark_theme {
-                                                                    "Tema scuro attivo"
+                                                                    lang.t(Key::DarkThemeActive)
                                                                 } else {
-                                                                    "Tema chiaro attivo"
+                                                                    lang.t(Key::LightThemeActive)
                                                                 }),
                                                         ),
                                                 )
@@ -866,9 +1021,9 @@ impl OpenToDoApp {
                                                             IconName::Moon
                                                         })
                                                         .label(if dark_theme {
-                                                            "Usa tema chiaro"
+                                                            lang.t(Key::UseLightTheme)
                                                         } else {
-                                                            "Usa tema scuro"
+                                                            lang.t(Key::UseDarkTheme)
                                                         })
                                                         .disabled(busy)
                                                         .on_click(move |_, window, cx| {
@@ -877,17 +1032,41 @@ impl OpenToDoApp {
                                                             });
                                                         }),
                                                 ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_3()
+                                                .child(
+                                                    v_flex()
+                                                        .gap_1()
+                                                        .child(lang.t(Key::LanguageLabel))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(
+                                                                    cx.theme().muted_foreground,
+                                                                )
+                                                                .child(
+                                                                    lang.t(Key::LanguageAutomatic),
+                                                                ),
+                                                        ),
+                                                )
+                                                .child(div().text_sm().child(lang.native_name())),
                                         ),
                                 )
                                 .child(div().h(px(1.)).bg(cx.theme().border))
                                 .child(
                                     v_flex()
                                         .gap_3()
-                                        .child(div().font_semibold().child("Archiviazione"))
                                         .child(
                                             div()
-                                                .text_sm()
-                                                .child("Cartella dati corrente"),
+                                                .font_semibold()
+                                                .child(lang.t(Key::StorageSection)),
+                                        )
+                                        .child(
+                                            div().text_sm().child(lang.t(Key::CurrentDataFolder)),
                                         )
                                         .child(
                                             div()
@@ -899,12 +1078,12 @@ impl OpenToDoApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("Cambiare cartella non copia né sposta i dati esistenti."),
+                                                .child(lang.t(Key::ChangeFolderWarning)),
                                         )
                                         .child(
                                             Button::new("settings-folder")
                                                 .icon(IconName::FolderOpen)
-                                                .label("Scegli cartella…")
+                                                .label(lang.t(Key::ChooseFolder))
                                                 .disabled(busy)
                                                 .on_click(move |_, _, cx| {
                                                     folder_view.update(cx, |this, cx| {
@@ -917,16 +1096,18 @@ impl OpenToDoApp {
                                 .child(
                                     v_flex()
                                         .gap_3()
-                                        .child(div().font_semibold().child("Backup ed esportazione"))
+                                        .child(
+                                            div().font_semibold().child(lang.t(Key::BackupSection)),
+                                        )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("Il backup completo può includere dati eliminati e versioni in conflitto. L'esportazione contiene solo i dati attivi."),
+                                                .child(lang.t(Key::BackupDescription)),
                                         )
                                         .child(
                                             Checkbox::new("include-recovery")
-                                                .label("Includi cestino e conflitti nel backup completo")
+                                                .label(lang.t(Key::IncludeRecovery))
                                                 .checked(include_recovery)
                                                 .disabled(busy)
                                                 .on_change(move |value, _, cx| {
@@ -943,7 +1124,7 @@ impl OpenToDoApp {
                                                     Button::new("create-backup")
                                                         .primary()
                                                         .icon(IconName::FolderOpen)
-                                                        .label("Crea backup completo…")
+                                                        .label(lang.t(Key::CreateBackup))
                                                         .disabled(busy)
                                                         .on_click(move |_, _, cx| {
                                                             backup_view.update(cx, |this, cx| {
@@ -957,7 +1138,7 @@ impl OpenToDoApp {
                                                 .child(
                                                     Button::new("create-export")
                                                         .icon(IconName::FileText)
-                                                        .label("Esporta dati…")
+                                                        .label(lang.t(Key::ExportData))
                                                         .disabled(busy)
                                                         .on_click(move |_, _, cx| {
                                                             export_view.update(cx, |this, cx| {
@@ -970,16 +1151,18 @@ impl OpenToDoApp {
                                                 ),
                                         )
                                         .child(div().h(px(1.)).bg(cx.theme().border))
-                                        .child(div().font_semibold().child("Importa o ripristina"))
+                                        .child(
+                                            div().font_semibold().child(lang.t(Key::ImportRestore)),
+                                        )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("L'archivio viene verificato e ripristinato solo in una cartella nuova o vuota. I dati correnti non vengono sovrascritti."),
+                                                .child(lang.t(Key::RestoreDescription)),
                                         )
                                         .child(
                                             Checkbox::new("apply-imported-theme")
-                                                .label("Applica il tema dell'archivio dopo il ripristino")
+                                                .label(lang.t(Key::ApplyImportedTheme))
                                                 .checked(apply_theme)
                                                 .disabled(busy)
                                                 .on_change(move |value, _, cx| {
@@ -992,7 +1175,7 @@ impl OpenToDoApp {
                                         .child(
                                             Button::new("restore-archive")
                                                 .icon(IconName::FolderOpen)
-                                                .label("Importa o ripristina…")
+                                                .label(lang.t(Key::ImportRestoreButton))
                                                 .disabled(busy)
                                                 .on_click(move |_, _, cx| {
                                                     restore_view.update(cx, |this, cx| {
@@ -1016,6 +1199,56 @@ impl OpenToDoApp {
                                                     .child(text),
                                             )
                                         }),
+                                )
+                                .child(div().h(px(1.)).bg(cx.theme().border))
+                                .child(
+                                    v_flex()
+                                        .gap_3()
+                                        .child(
+                                            div()
+                                                .font_semibold()
+                                                .child(lang.t(Key::UpdatesSection)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(lang.t(Key::UpdateDescription)),
+                                        )
+                                        .child(
+                                            Checkbox::new("auto-check-updates")
+                                                .label(lang.t(Key::AutoCheckUpdates))
+                                                .checked(auto_check_updates)
+                                                .disabled(busy)
+                                                .on_change(move |value, _, cx| {
+                                                    auto_updates_view.update(cx, |this, cx| {
+                                                        this.auto_check_updates = *value;
+                                                        this.persist_settings();
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .child(update_status)
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(lang.tf(
+                                                    Key::UpdateCurrentVersion,
+                                                    &[("version", updates::current_version())],
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("check-updates")
+                                                .icon(IconName::RefreshCw)
+                                                .label(lang.t(Key::CheckUpdates))
+                                                .disabled(busy || update_checking)
+                                                .on_click(move |_, _, cx| {
+                                                    check_updates_view.update(cx, |this, cx| {
+                                                        this.check_updates(cx);
+                                                    });
+                                                }),
+                                        ),
                                 ),
                         ),
                 )
@@ -1032,7 +1265,7 @@ impl OpenToDoApp {
                         )
                         .child(
                             DialogClose::new()
-                                .trigger(|button| button.label("Chiudi").disabled(busy)),
+                                .trigger(|button| button.label(lang.t(Key::Close)).disabled(busy)),
                         ),
                 )
         });
@@ -1062,12 +1295,12 @@ impl OpenToDoApp {
         };
         let response = cx.prompt_for_new_path(&directory, Some(&suggested));
         self.transfer_busy = true;
-        self.transfer_status = "Seleziona la destinazione dell'archivio".into();
+        self.transfer_status = self.t(Key::SelectArchiveDestination).to_owned();
         cx.notify();
         cx.spawn(async move |this, cx| match response.await {
             Ok(Ok(Some(destination))) => {
                 this.update(cx, |this, cx| {
-                    this.transfer_status = "Creazione e verifica dell'archivio…".into();
+                    this.transfer_status = this.t(Key::CreatingArchive).to_owned();
                     cx.notify();
                 })
                 .ok();
@@ -1075,16 +1308,23 @@ impl OpenToDoApp {
                 let result =
                     smol::unblock(move || create_archive(&root, &task_destination, options)).await;
                 this.update(cx, |this, cx| {
+                    let lang = this.lang;
                     this.transfer_busy = false;
                     match result {
                         Ok(preview) => {
-                            this.status =
-                                format!("{} creato: {}", kind.label(), destination.display());
+                            this.status = lang.tf(
+                                Key::ArchiveCreated,
+                                &[
+                                    ("kind", archive_kind_label(kind, lang)),
+                                    ("path", &destination.display().to_string()),
+                                ],
+                            );
                             this.transfer_status = this.status.clone();
                             this.transfer_preview = Some(preview);
                         }
                         Err(error) => {
-                            this.status = format!("{} non riuscito: {error:#}", kind.label());
+                            this.status =
+                                lang.tf(Key::ArchiveFailed, &[("error", &format!("{error:#}"))]);
                             this.transfer_status = this.status.clone();
                         }
                     }
@@ -1095,7 +1335,7 @@ impl OpenToDoApp {
             Ok(Ok(None)) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = "Operazione annullata".into();
+                    this.transfer_status = this.t(Key::OperationCancelled).to_owned();
                     cx.notify();
                 })
                 .ok();
@@ -1103,7 +1343,8 @@ impl OpenToDoApp {
             Ok(Err(error)) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = format!("Selezione file non riuscita: {error}");
+                    this.transfer_status =
+                        this.tf(Key::FileSelectionFailed, &[("error", &error.to_string())]);
                     cx.notify();
                 })
                 .ok();
@@ -1111,7 +1352,8 @@ impl OpenToDoApp {
             Err(error) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = format!("Selezione file non riuscita: {error}");
+                    this.transfer_status =
+                        this.tf(Key::FileSelectionFailed, &[("error", &error.to_string())]);
                     cx.notify();
                 })
                 .ok();
@@ -1128,10 +1370,10 @@ impl OpenToDoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Verifica archivio".into()),
+            prompt: Some(self.t(Key::VerifyArchivePrompt).into()),
         });
         self.transfer_busy = true;
-        self.transfer_status = "Seleziona un archivio ZIP".into();
+        self.transfer_status = self.t(Key::SelectZipArchive).to_owned();
         cx.notify();
         cx.spawn(async move |this, cx| match response.await {
             Ok(Ok(Some(paths))) => {
@@ -1144,22 +1386,24 @@ impl OpenToDoApp {
                     return;
                 };
                 this.update(cx, |this, cx| {
-                    this.transfer_status = "Verifica dell'archivio…".into();
+                    this.transfer_status = this.t(Key::VerifyingArchive).to_owned();
                     cx.notify();
                 })
                 .ok();
                 let task_archive = archive.clone();
                 let result = smol::unblock(move || inspect_archive(&task_archive)).await;
                 this.update_in(cx, |this, window, cx| {
+                    let lang = this.lang;
                     this.transfer_busy = false;
                     match result {
                         Ok(preview) => {
-                            this.transfer_status = "Archivio verificato".into();
+                            this.transfer_status = lang.t(Key::ArchiveVerified).to_owned();
                             this.transfer_preview = Some(preview.clone());
                             this.confirm_restore(archive, preview, window, cx);
                         }
                         Err(error) => {
-                            this.status = format!("Archivio non valido: {error:#}");
+                            this.status =
+                                lang.tf(Key::InvalidArchive, &[("error", &format!("{error:#}"))]);
                             this.transfer_status = this.status.clone();
                         }
                     }
@@ -1170,7 +1414,7 @@ impl OpenToDoApp {
             Ok(Ok(None)) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = "Operazione annullata".into();
+                    this.transfer_status = this.t(Key::OperationCancelled).to_owned();
                     cx.notify();
                 })
                 .ok();
@@ -1178,7 +1422,10 @@ impl OpenToDoApp {
             Ok(Err(error)) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = format!("Selezione archivio non riuscita: {error}");
+                    this.transfer_status = this.tf(
+                        Key::ArchiveSelectionFailed,
+                        &[("error", &error.to_string())],
+                    );
                     cx.notify();
                 })
                 .ok();
@@ -1186,7 +1433,10 @@ impl OpenToDoApp {
             Err(error) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = format!("Selezione archivio non riuscita: {error}");
+                    this.transfer_status = this.tf(
+                        Key::ArchiveSelectionFailed,
+                        &[("error", &error.to_string())],
+                    );
                     cx.notify();
                 })
                 .ok();
@@ -1203,26 +1453,36 @@ impl OpenToDoApp {
         cx: &mut Context<Self>,
     ) {
         let view = cx.entity();
-        let mut description = format!(
-            "{}: {} liste, {} attività e {} file. Il ripristino richiederà una cartella nuova o vuota e non modificherà i dati correnti.",
-            archive.display(),
-            preview.list_count,
-            preview.task_count,
-            preview.file_count
+        let lang = self.lang;
+        let lists = preview.list_count.to_string();
+        let tasks = preview.task_count.to_string();
+        let files = preview.file_count.to_string();
+        let mut description = lang.tf(
+            Key::RestoreConfirmDescription,
+            &[
+                ("path", &archive.display().to_string()),
+                ("lists", &lists),
+                ("tasks", &tasks),
+                ("files", &files),
+            ],
         );
         if !preview.warnings.is_empty() {
-            description.push_str(&format!("\n\nAvvisi: {}", preview.warnings.join("; ")));
+            let warnings = lang.tf(
+                Key::RestoreWarnings,
+                &[("warnings", &preview.warnings.join("; "))],
+            );
+            description.push_str(&format!("\n\n{warnings}"));
         }
         window.open_alert_dialog(cx, move |alert, _, _| {
             let view = view.clone();
             let archive = archive.clone();
             alert
-                .title("Ripristinare questo archivio?")
+                .title(lang.t(Key::RestoreConfirmTitle))
                 .description(description.clone())
                 .icon(Icon::new(IconName::FolderOpen))
                 .confirm()
-                .ok_text("Scegli cartella…")
-                .cancel_text("Annulla")
+                .ok_text(lang.t(Key::ChooseFolder))
+                .cancel_text(lang.t(Key::Cancel))
                 .on_ok(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.choose_restore_destination(archive.clone(), cx);
@@ -1240,146 +1500,153 @@ impl OpenToDoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Ripristina in una cartella vuota".into()),
+            prompt: Some(self.t(Key::RestoreDestinationPrompt).into()),
         });
         self.transfer_busy = true;
-        self.transfer_status = "Seleziona una cartella nuova o vuota".into();
+        self.transfer_status = self.t(Key::SelectEmptyFolder).to_owned();
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            match response.await {
-                Ok(Ok(Some(paths))) => {
-                    let Some(destination) = paths.into_iter().next() else {
-                        this.update(cx, |this, cx| {
-                            this.transfer_busy = false;
-                            cx.notify();
-                        })
-                        .ok();
-                        return;
-                    };
+        cx.spawn(async move |this, cx| match response.await {
+            Ok(Ok(Some(paths))) => {
+                let Some(destination) = paths.into_iter().next() else {
                     this.update(cx, |this, cx| {
-                        this.transfer_status = "Ripristino e verifica dei file…".into();
+                        this.transfer_busy = false;
                         cx.notify();
                     })
                     .ok();
-                    let task_archive = archive.clone();
-                    let task_destination = destination.clone();
-                    let result = smol::unblock(move || {
-                        restore_archive(&task_archive, &task_destination)
-                    })
-                    .await;
-                    this.update_in(cx, |this, window, cx| {
-                        match result {
-                            Ok(preview) => {
-                                match Storage::open(destination.clone()) {
-                                    Ok(mut storage) => match storage.load_lists() {
-                                        Ok(lists) => {
-                                            let ordering = match storage.load_ordering() {
-                                                Ok(ordering) => ordering,
-                                                Err(error) => {
-                                                    this.status = format!(
-                                                        "Archivio estratto in {}, ma ordinamento non valido: {error:#}",
-                                                        destination.display()
-                                                    );
-                                                    this.transfer_status = this.status.clone();
-                                                    this.transfer_busy = false;
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                            };
-                                            this.ordering = ordering;
-                                            this.storage = storage;
-                                            this.lists = lists;
-                                            this.filter = this
-                                                .lists
-                                                .first()
-                                                .map(|list| {
-                                                    ViewFilter::List(list.file_name.clone())
-                                                })
-                                                .unwrap_or(ViewFilter::All);
-                                            this.selected = None;
-                                            this.detail_loaded = None;
-                                            if this.apply_imported_theme
-                                                && this.dark_theme != preview.dark_theme
-                                            {
-                                                this.dark_theme = preview.dark_theme;
-                                                Theme::change(
-                                                    if this.dark_theme {
-                                                        ThemeMode::Dark
-                                                    } else {
-                                                        ThemeMode::Light
-                                                    },
-                                                    Some(window),
-                                                    cx,
-                                                );
-                                            }
-                                            let settings = AppSettings {
-                                                storage_root: destination.clone(),
-                                                dark_theme: this.dark_theme,
-                                            };
-                                            this.status = match settings.save() {
-                                                Ok(()) => format!(
-                                                    "Ripristino completato in {}",
-                                                    destination.display()
-                                                ),
-                                                Err(error) => format!(
-                                                    "Ripristino completato, impostazioni non salvate: {error}"
-                                                ),
-                                            };
-                                            this.transfer_status = this.status.clone();
-                                            this.transfer_preview = Some(preview);
-                                            this.refresh_badge();
-                                        }
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    this.transfer_status = this.t(Key::RestoringFiles).to_owned();
+                    cx.notify();
+                })
+                .ok();
+                let task_archive = archive.clone();
+                let task_destination = destination.clone();
+                let result =
+                    smol::unblock(move || restore_archive(&task_archive, &task_destination)).await;
+                this.update_in(cx, |this, window, cx| {
+                    let lang = this.lang;
+                    match result {
+                        Ok(preview) => match Storage::open(destination.clone()) {
+                            Ok(mut storage) => match storage.load_lists() {
+                                Ok(lists) => {
+                                    let ordering = match storage.load_ordering() {
+                                        Ok(ordering) => ordering,
                                         Err(error) => {
-                                            this.status = format!(
-                                                "Archivio estratto in {}, ma caricamento non riuscito: {error:#}",
-                                                destination.display()
+                                            this.status = lang.tf(
+                                                Key::RestoreExtractedOrderingError,
+                                                &[
+                                                    ("path", &destination.display().to_string()),
+                                                    ("error", &format!("{error:#}")),
+                                                ],
                                             );
                                             this.transfer_status = this.status.clone();
+                                            this.transfer_busy = false;
+                                            cx.notify();
+                                            return;
                                         }
-                                    },
-                                    Err(error) => {
-                                        this.status = format!(
-                                            "Archivio estratto in {}, ma apertura non riuscita: {error:#}",
-                                            destination.display()
+                                    };
+                                    this.ordering = ordering;
+                                    this.storage = storage;
+                                    this.lists = lists;
+                                    this.filter = this
+                                        .lists
+                                        .first()
+                                        .map(|list| ViewFilter::List(list.file_name.clone()))
+                                        .unwrap_or(ViewFilter::All);
+                                    this.selected = None;
+                                    this.detail_loaded = None;
+                                    if this.apply_imported_theme
+                                        && this.dark_theme != preview.dark_theme
+                                    {
+                                        this.dark_theme = preview.dark_theme;
+                                        Theme::change(
+                                            if this.dark_theme {
+                                                ThemeMode::Dark
+                                            } else {
+                                                ThemeMode::Light
+                                            },
+                                            Some(window),
+                                            cx,
                                         );
-                                        this.transfer_status = this.status.clone();
                                     }
+                                    let settings = AppSettings {
+                                        storage_root: destination.clone(),
+                                        dark_theme: this.dark_theme,
+                                        check_updates: this.auto_check_updates,
+                                    };
+                                    let path = destination.display().to_string();
+                                    this.status = match settings.save() {
+                                        Ok(()) => {
+                                            lang.tf(Key::RestoreCompleted, &[("path", &path)])
+                                        }
+                                        Err(error) => lang.tf(
+                                            Key::RestoreCompletedSettingsError,
+                                            &[("error", &error.to_string())],
+                                        ),
+                                    };
+                                    this.transfer_status = this.status.clone();
+                                    this.transfer_preview = Some(preview);
+                                    this.refresh_badge();
                                 }
-                            }
+                                Err(error) => {
+                                    this.status = lang.tf(
+                                        Key::RestoreExtractedLoadError,
+                                        &[
+                                            ("path", &destination.display().to_string()),
+                                            ("error", &format!("{error:#}")),
+                                        ],
+                                    );
+                                    this.transfer_status = this.status.clone();
+                                }
+                            },
                             Err(error) => {
-                                this.status = format!("Ripristino non riuscito: {error:#}");
+                                this.status = lang.tf(
+                                    Key::RestoreExtractedOpenError,
+                                    &[
+                                        ("path", &destination.display().to_string()),
+                                        ("error", &format!("{error:#}")),
+                                    ],
+                                );
                                 this.transfer_status = this.status.clone();
                             }
+                        },
+                        Err(error) => {
+                            this.status =
+                                lang.tf(Key::RestoreFailed, &[("error", &format!("{error:#}"))]);
+                            this.transfer_status = this.status.clone();
                         }
-                        this.transfer_busy = false;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Ok(Ok(None)) => {
-                    this.update(cx, |this, cx| {
-                        this.transfer_busy = false;
-                        this.transfer_status = "Ripristino annullato".into();
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Ok(Err(error)) => {
-                    this.update(cx, |this, cx| {
-                        this.transfer_busy = false;
-                        this.transfer_status = format!("Selezione cartella non riuscita: {error}");
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(error) => {
-                    this.update(cx, |this, cx| {
-                        this.transfer_busy = false;
-                        this.transfer_status = format!("Selezione cartella non riuscita: {error}");
-                        cx.notify();
-                    })
-                    .ok();
-                }
+                    }
+                    this.transfer_busy = false;
+                    cx.notify();
+                })
+                .ok();
+            }
+            Ok(Ok(None)) => {
+                this.update(cx, |this, cx| {
+                    this.transfer_busy = false;
+                    this.transfer_status = this.t(Key::RestoreCancelled).to_owned();
+                    cx.notify();
+                })
+                .ok();
+            }
+            Ok(Err(error)) => {
+                this.update(cx, |this, cx| {
+                    this.transfer_busy = false;
+                    this.transfer_status =
+                        this.tf(Key::FolderSelectionFailed, &[("error", &error.to_string())]);
+                    cx.notify();
+                })
+                .ok();
+            }
+            Err(error) => {
+                this.update(cx, |this, cx| {
+                    this.transfer_busy = false;
+                    this.transfer_status =
+                        this.tf(Key::FolderSelectionFailed, &[("error", &error.to_string())]);
+                    cx.notify();
+                })
+                .ok();
             }
         })
         .detach();
@@ -1393,10 +1660,10 @@ impl OpenToDoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Usa questa cartella".into()),
+            prompt: Some(self.t(Key::UseThisFolderPrompt).into()),
         });
         self.transfer_busy = true;
-        self.transfer_status = "Seleziona la cartella dati".into();
+        self.transfer_status = self.t(Key::SelectDataFolder).to_owned();
         cx.notify();
         cx.spawn(async move |this, cx| match response.await {
             Ok(Ok(Some(paths))) => {
@@ -1427,11 +1694,13 @@ impl OpenToDoApp {
                                     let settings = AppSettings {
                                         storage_root: path,
                                         dark_theme: this.dark_theme,
+                                        check_updates: this.auto_check_updates,
                                     };
                                     this.status = match settings.save() {
-                                        Ok(()) => "Cartella dati configurata".into(),
-                                        Err(error) => format!(
-                                            "Cartella aperta, impostazioni non salvate: {error}"
+                                        Ok(()) => this.t(Key::DataFolderConfigured).to_owned(),
+                                        Err(error) => this.tf(
+                                            Key::FolderOpenedSettingsError,
+                                            &[("error", &error.to_string())],
                                         ),
                                     };
                                 }
@@ -1450,7 +1719,7 @@ impl OpenToDoApp {
             Ok(Ok(None)) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = "Operazione annullata".into();
+                    this.transfer_status = this.t(Key::OperationCancelled).to_owned();
                     cx.notify();
                 })
                 .ok();
@@ -1458,7 +1727,8 @@ impl OpenToDoApp {
             Ok(Err(error)) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = format!("Selezione cartella non riuscita: {error}");
+                    this.transfer_status =
+                        this.tf(Key::FolderSelectionFailed, &[("error", &error.to_string())]);
                     cx.notify();
                 })
                 .ok();
@@ -1466,7 +1736,8 @@ impl OpenToDoApp {
             Err(error) => {
                 this.update(cx, |this, cx| {
                     this.transfer_busy = false;
-                    this.transfer_status = format!("Selezione cartella non riuscita: {error}");
+                    this.transfer_status =
+                        this.tf(Key::FolderSelectionFailed, &[("error", &error.to_string())]);
                     cx.notify();
                 })
                 .ok();
@@ -1489,10 +1760,11 @@ impl OpenToDoApp {
         let settings = AppSettings {
             storage_root: self.storage.root().to_path_buf(),
             dark_theme: self.dark_theme,
+            check_updates: self.auto_check_updates,
         };
         self.status = match settings.save() {
-            Ok(()) => "Preferenza tema salvata".into(),
-            Err(error) => format!("Tema modificato, impostazione non salvata: {error}"),
+            Ok(()) => self.t(Key::ThemePreferenceSaved).to_owned(),
+            Err(error) => self.tf(Key::ThemeSaveError, &[("error", &error.to_string())]),
         };
         cx.notify();
     }
@@ -1668,7 +1940,10 @@ impl OpenToDoApp {
     ) -> Stateful<Div> {
         let active = self.filter == filter;
         div()
-            .id(SharedString::from(format!("nav-{}", filter.title())))
+            .id(SharedString::from(format!(
+                "nav-{}",
+                filter.title(self.lang)
+            )))
             .flex()
             .items_center()
             .gap_3()
@@ -1711,15 +1986,23 @@ impl OpenToDoApp {
         let overdue = task.due.is_some_and(|date| date < today && !task.completed);
         let allow_drag = self.search.read(cx).value().trim().is_empty();
         let view_key = self.current_view_key();
+        let lang = self.lang;
+        let date_format = lang.date_format();
         let secondary = match (task.due, task.recurrence) {
             (Some(date), Some(recurrence)) => {
-                format!("{} · {}", date.format("%d/%m/%Y"), recurrence.label())
+                format!("{} · {}", date.format(date_format), recurrence.label(lang))
             }
-            (Some(date), None) => date.format("%d/%m/%Y").to_string(),
-            (None, Some(recurrence)) => recurrence.label(),
+            (Some(date), None) => date.format(date_format).to_string(),
+            (None, Some(recurrence)) => recurrence.label(lang),
             (None, None) if !task.steps.is_empty() => {
                 let done = task.steps.iter().filter(|step| step.completed).count();
-                format!("{done}/{} passaggi", task.steps.len())
+                lang.tf(
+                    Key::StepsProgress,
+                    &[
+                        ("done", &done.to_string()),
+                        ("total", &task.steps.len().to_string()),
+                    ],
+                )
             }
             (None, None) => String::new(),
         };
@@ -1848,9 +2131,9 @@ impl OpenToDoApp {
                 let menu = menu
                     .item(
                         PopupMenuItem::new(if in_my_day {
-                            "Rimuovi da La mia giornata"
+                            lang.t(Key::RemoveMyDay)
                         } else {
-                            "Aggiungi a La mia giornata"
+                            lang.t(Key::AddMyDay)
                         })
                         .icon(if in_my_day {
                             IconName::Minus
@@ -1866,9 +2149,9 @@ impl OpenToDoApp {
                     )
                     .item(
                         PopupMenuItem::new(if starred {
-                            "Rimuovi da Importante"
+                            lang.t(Key::RemoveImportant)
                         } else {
-                            "Segna come importante"
+                            lang.t(Key::MarkImportant)
                         })
                         .icon(if starred {
                             IconName::StarOff
@@ -1884,9 +2167,9 @@ impl OpenToDoApp {
                     )
                     .item(
                         PopupMenuItem::new(if completed {
-                            "Segna come non completata"
+                            lang.t(Key::MarkIncomplete)
                         } else {
-                            "Segna come completata"
+                            lang.t(Key::MarkCompleted)
                         })
                         .icon(if completed {
                             IconName::Undo2
@@ -1904,7 +2187,7 @@ impl OpenToDoApp {
 
                 let menu = menu.submenu_with_icon(
                     Some(Icon::new(IconName::Calendar)),
-                    "Scadenza",
+                    lang.t(Key::DueMenu),
                     window,
                     cx,
                     move |menu, window, _| {
@@ -1918,7 +2201,7 @@ impl OpenToDoApp {
                         let clear_view = due_view.clone();
                         let tomorrow = Local::now().date_naive() + ChronoDuration::days(1);
                         menu.item(
-                            PopupMenuItem::new("Oggi")
+                            PopupMenuItem::new(lang.t(Key::Today))
                                 .icon(IconName::Calendar)
                                 .on_click(window.listener_for(
                                     &today_view,
@@ -1932,7 +2215,7 @@ impl OpenToDoApp {
                                 )),
                         )
                         .item(
-                            PopupMenuItem::new("Domani")
+                            PopupMenuItem::new(lang.t(Key::Tomorrow))
                                 .icon(IconName::Calendar)
                                 .on_click(window.listener_for(
                                     &tomorrow_view,
@@ -1942,7 +2225,7 @@ impl OpenToDoApp {
                                 )),
                         )
                         .item(
-                            PopupMenuItem::new("Seleziona data…")
+                            PopupMenuItem::new(lang.t(Key::PickDate))
                                 .icon(IconName::Calendar)
                                 .on_click(window.listener_for(
                                     &pick_view,
@@ -1953,7 +2236,7 @@ impl OpenToDoApp {
                         )
                         .separator()
                         .item(
-                            PopupMenuItem::new("Rimuovi scadenza")
+                            PopupMenuItem::new(lang.t(Key::RemoveDue))
                                 .icon(IconName::Ban)
                                 .on_click(window.listener_for(
                                     &clear_view,
@@ -1967,7 +2250,7 @@ impl OpenToDoApp {
 
                 let menu = menu.submenu_with_icon(
                     Some(Icon::new(IconName::FolderOpen)),
-                    "Sposta in…",
+                    lang.t(Key::MoveTo),
                     window,
                     cx,
                     move |mut menu, window, _| {
@@ -1993,7 +2276,7 @@ impl OpenToDoApp {
                 );
 
                 menu.separator().item(
-                    PopupMenuItem::new("Elimina attività")
+                    PopupMenuItem::new(lang.t(Key::DeleteTask))
                         .icon(IconName::Delete)
                         .danger()
                         .on_click(window.listener_for(&delete_view, move |this, _, _, cx| {
@@ -2005,6 +2288,7 @@ impl OpenToDoApp {
     }
 
     fn details_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.lang;
         let task = self.selected_task();
         let in_my_day = task
             .as_ref()
@@ -2028,7 +2312,7 @@ impl OpenToDoApp {
                     .p_4()
                     .items_center()
                     .justify_between()
-                    .child(div().font_semibold().child("Dettagli"))
+                    .child(div().font_semibold().child(lang.t(Key::Details)))
                     .child(
                         Button::new("close-details")
                             .ghost()
@@ -2054,9 +2338,9 @@ impl OpenToDoApp {
                             .outline()
                             .icon(IconName::Sun)
                             .label(if in_my_day {
-                                "Rimuovi da La mia giornata"
+                                lang.t(Key::RemoveMyDay)
                             } else {
-                                "Aggiungi a La mia giornata"
+                                lang.t(Key::AddMyDay)
                             })
                             .selected(in_my_day)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2072,11 +2356,11 @@ impl OpenToDoApp {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("SCADENZA"),
+                                    .child(lang.t(Key::DueLabel)),
                             )
                             .child(
                                 DatePicker::new(&self.detail_due)
-                                    .placeholder("Seleziona una data…")
+                                    .placeholder(lang.t(Key::SelectDatePlaceholder))
                                     .cleanable(true),
                             ),
                     )
@@ -2087,7 +2371,7 @@ impl OpenToDoApp {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("RIPETIZIONE"),
+                                    .child(lang.t(Key::RepetitionLabel)),
                             )
                             .child(Select::new(&self.recurrence)),
                     )
@@ -2098,7 +2382,7 @@ impl OpenToDoApp {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("PASSAGGI"),
+                                    .child(lang.t(Key::StepsLabel)),
                             )
                             .children(steps.iter().enumerate().map(|(index, step)| {
                                 let drag = StepDrag {
@@ -2119,11 +2403,9 @@ impl OpenToDoApp {
                                     .drag_over::<StepDrag>(|style, _, _, cx| {
                                         style.border_t_2().border_color(cx.theme().primary)
                                     })
-                                    .on_drop(cx.listener(
-                                        move |this, drag: &StepDrag, _, cx| {
-                                            this.reorder_step(drag.clone(), Some(index), cx);
-                                        },
-                                    ))
+                                    .on_drop(cx.listener(move |this, drag: &StepDrag, _, cx| {
+                                        this.reorder_step(drag.clone(), Some(index), cx);
+                                    }))
                                     .child(
                                         div()
                                             .id(("drag-step", index))
@@ -2137,11 +2419,9 @@ impl OpenToDoApp {
                                     .child(
                                         Checkbox::new(("step", index))
                                             .checked(step.completed)
-                                            .on_change(cx.listener(
-                                                move |this, value, _, cx| {
-                                                    this.toggle_step(index, *value, cx);
-                                                },
-                                            )),
+                                            .on_change(cx.listener(move |this, value, _, cx| {
+                                                this.toggle_step(index, *value, cx);
+                                            })),
                                     )
                                     .child(
                                         div()
@@ -2193,7 +2473,7 @@ impl OpenToDoApp {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("NOTE"),
+                                    .child(lang.t(Key::NotesLabel)),
                             )
                             .child(Textarea::new(&self.detail_notes).h(px(140.))),
                     )
@@ -2201,7 +2481,7 @@ impl OpenToDoApp {
                         Button::new("delete-task")
                             .outline()
                             .icon(IconName::Delete)
-                            .label("Elimina attività")
+                            .label(lang.t(Key::DeleteTask))
                             .disabled(!has_task)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(reference) = this.selected.clone() {
@@ -2215,7 +2495,7 @@ impl OpenToDoApp {
                     .p_3()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Titolo e note vengono salvati con Invio o uscendo dal campo. Trascina i passaggi per riordinarli."),
+                    .child(lang.t(Key::DetailsHint)),
             )
             .when(!has_task, |this| this.invisible())
             .into_any_element()
@@ -2224,6 +2504,7 @@ impl OpenToDoApp {
 
 impl Render for OpenToDoApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.lang;
         let today = self.today();
         let my_day_count = self
             .lists
@@ -2305,28 +2586,28 @@ impl Render for OpenToDoApp {
                             .gap_1()
                             .child(self.nav_item(
                                 ViewFilter::MyDay,
-                                "La mia giornata".into(),
+                                lang.t(Key::ViewMyDay).to_owned(),
                                 IconName::Sun,
                                 my_day_count,
                                 cx,
                             ))
                             .child(self.nav_item(
                                 ViewFilter::Important,
-                                "Importante".into(),
+                                lang.t(Key::ViewImportant).to_owned(),
                                 IconName::Star,
                                 important_count,
                                 cx,
                             ))
                             .child(self.nav_item(
                                 ViewFilter::Planned,
-                                "Pianificato".into(),
+                                lang.t(Key::ViewPlanned).to_owned(),
                                 IconName::Calendar,
                                 planned_count,
                                 cx,
                             ))
                             .child(self.nav_item(
                                 ViewFilter::All,
-                                "Tutte le attività".into(),
+                                lang.t(Key::NavAll).to_owned(),
                                 IconName::Inbox,
                                 all_count,
                                 cx,
@@ -2339,7 +2620,7 @@ impl Render for OpenToDoApp {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("LE MIE LISTE"),
+                                    .child(lang.t(Key::MyLists)),
                             )
                             .children(lists.iter().map(|list| {
                                 let count =
@@ -2372,7 +2653,7 @@ impl Render for OpenToDoApp {
                             Button::new("open-settings")
                                 .ghost()
                                 .icon(IconName::Settings)
-                                .label("Impostazioni")
+                                .label(lang.t(Key::Settings))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_settings_dialog(window, cx)
                                 })),
@@ -2395,13 +2676,13 @@ impl Render for OpenToDoApp {
                                     .flex_1()
                                     .text_2xl()
                                     .font_bold()
-                                    .child(filter.title().to_owned()),
+                                    .child(filter.title(lang)),
                             )
                             .child(
                                 Button::new("reset-order")
                                     .ghost()
                                     .icon(IconName::SortAscending)
-                                    .label("Ordine automatico")
+                                    .label(lang.t(Key::AutoOrder))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.reset_current_ordering(cx)
                                     })),
@@ -2410,7 +2691,9 @@ impl Render for OpenToDoApp {
                                 div()
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{open} da completare")),
+                                    .child(
+                                        lang.tf(Key::Remaining, &[("count", &open.to_string())]),
+                                    ),
                             )
                             .when(
                                 matches!(
@@ -2423,7 +2706,7 @@ impl Render for OpenToDoApp {
                                         Button::new("delete-list")
                                             .ghost()
                                             .icon(IconName::Delete)
-                                            .label("Elimina lista")
+                                            .label(lang.t(Key::DeleteList))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.request_delete_current_list(window, cx)
                                             })),
@@ -2440,7 +2723,7 @@ impl Render for OpenToDoApp {
                                     Button::new("add-task")
                                         .primary()
                                         .icon(IconName::Plus)
-                                        .label("Aggiungi")
+                                        .label(lang.t(Key::Add))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.add_task(window, cx)
                                         })),
@@ -2463,7 +2746,7 @@ impl Render for OpenToDoApp {
                                         .gap_2()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(Icon::new(IconName::Check).size_8())
-                                        .child("Nessuna attività da mostrare"),
+                                        .child(lang.t(Key::NoTasks)),
                                 )
                             })
                             .children(
@@ -2480,7 +2763,10 @@ impl Render for OpenToDoApp {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(format!("COMPLETATE ({completed})")),
+                                        .child(lang.tf(
+                                            Key::CompletedHeading,
+                                            &[("count", &completed.to_string())],
+                                        )),
                                 )
                                 .children(
                                     tasks
@@ -2515,9 +2801,15 @@ impl Render for OpenToDoApp {
                                 Button::new("toggle-completed")
                                     .ghost()
                                     .label(if self.show_completed {
-                                        format!("Nascondi completate ({completed})")
+                                        lang.tf(
+                                            Key::HideCompleted,
+                                            &[("count", &completed.to_string())],
+                                        )
                                     } else {
-                                        format!("Mostra completate ({completed})")
+                                        lang.tf(
+                                            Key::ShowCompleted,
+                                            &[("count", &completed.to_string())],
+                                        )
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_completed = !this.show_completed;

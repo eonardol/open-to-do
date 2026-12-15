@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+use crate::i18n::{Key, tr, trf};
+
 const FORMAT: &str = "open-to-do-backup";
 const LEGACY_FORMAT: &str = "giorno-backup";
 const FORMAT_VERSION: u32 = 1;
@@ -30,8 +32,8 @@ pub enum ArchiveKind {
 impl ArchiveKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Backup => "Backup",
-            Self::Export => "Esportazione",
+            Self::Backup => tr(Key::ArchiveKindBackup),
+            Self::Export => tr(Key::ArchiveKindExport),
         }
     }
 }
@@ -127,7 +129,7 @@ pub fn create_archive(
         dark_theme: options.dark_theme,
     })?;
     if manifest_bytes.len() as u64 > MAX_MANIFEST_SIZE {
-        bail!("Il manifest supera la dimensione massima supportata");
+        bail!("{}", tr(Key::ManifestTooLarge));
     }
 
     {
@@ -144,12 +146,19 @@ pub fn create_archive(
             zip_options,
         )?;
         for source in &sources {
-            let bytes = fs::read(&source.source)
-                .with_context(|| format!("Impossibile leggere {}", source.source.display()))?;
+            let bytes = fs::read(&source.source).with_context(|| {
+                trf(
+                    Key::CannotReadPath,
+                    &[("path", &source.source.display().to_string())],
+                )
+            })?;
             if bytes.len() as u64 != source.size || hash(&bytes) != source.sha256 {
                 bail!(
-                    "Il file {} è cambiato durante la creazione dell'archivio",
-                    source.source.display()
+                    "{}",
+                    trf(
+                        Key::FileChangedDuringArchive,
+                        &[("path", &source.source.display().to_string())]
+                    )
                 );
             }
             write_bytes(&mut archive, &source.archive_path, &bytes, zip_options)?;
@@ -159,14 +168,19 @@ pub fn create_archive(
 
     let current = collect_sources(root, options)?;
     if current != sources {
-        bail!("I dati sono cambiati durante la creazione dell'archivio; riprova");
+        bail!("{}", tr(Key::DataChangedRetry));
     }
     let processed = process_archive(temporary.path(), None)?;
     temporary.as_file_mut().sync_all()?;
     temporary
         .persist_noclobber(destination)
         .map_err(|error| error.error)
-        .with_context(|| format!("Impossibile salvare {}", destination.display()))?;
+        .with_context(|| {
+            trf(
+                Key::CannotSavePath,
+                &[("path", &destination.display().to_string())],
+            )
+        })?;
     Ok(processed.preview)
 }
 
@@ -186,9 +200,9 @@ pub fn restore_archive(archive: &Path, destination: &Path) -> Result<ArchivePrev
     let existed = destination.exists();
     if existed {
         fs::remove_dir(destination).with_context(|| {
-            format!(
-                "Impossibile preparare la destinazione {}",
-                destination.display()
+            trf(
+                Key::PrepareDestination,
+                &[("path", &destination.display().to_string())],
             )
         })?;
     }
@@ -197,9 +211,9 @@ pub fn restore_archive(archive: &Path, destination: &Path) -> Result<ArchivePrev
             fs::create_dir(destination).ok();
         }
         return Err(error).with_context(|| {
-            format!(
-                "Impossibile pubblicare il ripristino in {}",
-                destination.display()
+            trf(
+                Key::PublishRestore,
+                &[("path", &destination.display().to_string())],
             )
         });
     }
@@ -221,16 +235,22 @@ fn collect_sources(root: &Path, options: ArchiveOptions) -> Result<Vec<SourceEnt
     let mut sources = Vec::new();
     let mut included = HashSet::new();
     let mut root_files = Vec::new();
-    for entry in
-        fs::read_dir(root).with_context(|| format!("Impossibile leggere {}", root.display()))?
-    {
+    for entry in fs::read_dir(root).with_context(|| {
+        trf(
+            Key::CannotReadPath,
+            &[("path", &root.display().to_string())],
+        )
+    })? {
         let entry = entry?;
         let file_type = entry.file_type()?;
         let path = entry.path();
         if file_type.is_symlink() && is_managed_data_file(&path) {
             bail!(
-                "Il collegamento simbolico {} non è supportato negli archivi",
-                path.display()
+                "{}",
+                trf(
+                    Key::SymlinkUnsupportedPath,
+                    &[("path", &path.display().to_string())]
+                )
             );
         }
         if file_type.is_file() {
@@ -244,7 +264,7 @@ fn collect_sources(root: &Path, options: ArchiveOptions) -> Result<Vec<SourceEnt
         .cloned()
         .collect::<Vec<_>>();
     if lists.is_empty() {
-        bail!("Nessuna lista da includere nell'archivio");
+        bail!("{}", tr(Key::NoListsToArchive));
     }
     for list in &lists {
         add_source(root, list, &mut sources, &mut included)?;
@@ -279,7 +299,7 @@ fn collect_sources(root: &Path, options: ArchiveOptions) -> Result<Vec<SourceEnt
     sources.sort_by(|left, right| left.archive_path.cmp(&right.archive_path));
     let total = sources.iter().map(|source| source.size).sum::<u64>();
     if sources.len() + 2 > MAX_ENTRIES || total > MAX_TOTAL_SIZE {
-        bail!("I dati superano i limiti supportati per un archivio");
+        bail!("{}", tr(Key::DataTooLargeForArchive));
     }
     Ok(sources)
 }
@@ -295,8 +315,11 @@ fn add_directory_sources(
         let file_type = entry.file_type()?;
         if file_type.is_symlink() {
             bail!(
-                "Il collegamento simbolico {} non è supportato negli archivi",
-                entry.path().display()
+                "{}",
+                trf(
+                    Key::SymlinkUnsupportedPath,
+                    &[("path", &entry.path().display().to_string())]
+                )
             );
         } else if file_type.is_dir() {
             add_directory_sources(root, &entry.path(), sources, included)?;
@@ -313,25 +336,35 @@ fn add_source(
     sources: &mut Vec<SourceEntry>,
     included: &mut HashSet<PathBuf>,
 ) -> Result<()> {
-    let relative = path
-        .strip_prefix(root)
-        .with_context(|| format!("Percorso dati non valido: {}", path.display()))?;
+    let relative = path.strip_prefix(root).with_context(|| {
+        trf(
+            Key::InvalidDataPath,
+            &[("path", &path.display().to_string())],
+        )
+    })?;
     let relative = relative
         .components()
         .map(|component| {
             component
                 .as_os_str()
                 .to_str()
-                .context("I nomi dei file da archiviare devono essere UTF-8")
+                .context(tr(Key::ArchiveNamesUtf8))
         })
         .collect::<Result<Vec<_>>>()?
         .join("/");
     let archive_path = format!("data/{relative}");
     validate_archive_path(&archive_path)?;
-    let bytes =
-        fs::read(path).with_context(|| format!("Impossibile leggere {}", path.display()))?;
+    let bytes = fs::read(path).with_context(|| {
+        trf(
+            Key::CannotReadPath,
+            &[("path", &path.display().to_string())],
+        )
+    })?;
     if bytes.len() as u64 > MAX_ENTRY_SIZE {
-        bail!("Il file {} è troppo grande", path.display());
+        bail!(
+            "{}",
+            trf(Key::FileTooLarge, &[("path", &path.display().to_string())])
+        );
     }
     sources.push(SourceEntry {
         source: path.to_path_buf(),
@@ -344,11 +377,15 @@ fn add_source(
 }
 
 fn process_archive(path: &Path, staging: Option<&Path>) -> Result<ProcessedArchive> {
-    let file =
-        File::open(path).with_context(|| format!("Impossibile aprire {}", path.display()))?;
-    let mut archive = ZipArchive::new(file).context("Archivio ZIP non valido")?;
+    let file = File::open(path).with_context(|| {
+        trf(
+            Key::CannotOpenPath,
+            &[("path", &path.display().to_string())],
+        )
+    })?;
+    let mut archive = ZipArchive::new(file).context(tr(Key::InvalidZip))?;
     if archive.len() > MAX_ENTRIES {
-        bail!("L'archivio contiene troppi file");
+        bail!("{}", tr(Key::TooManyFiles));
     }
     let mut raw_entries = Vec::new();
     let mut names = HashMap::new();
@@ -365,24 +402,24 @@ fn process_archive(path: &Path, staging: Option<&Path>) -> Result<ProcessedArchi
             .unix_mode()
             .is_some_and(|mode| mode & 0o170000 == 0o120000)
         {
-            bail!("I collegamenti simbolici non sono supportati");
+            bail!("{}", tr(Key::SymlinksUnsupported));
         }
         let size = entry.size();
         if size > MAX_ENTRY_SIZE {
-            bail!("Il file {name} supera la dimensione massima supportata");
+            bail!("{}", trf(Key::FileExceedsMaxSize, &[("name", &name)]));
         }
         total_size = total_size
             .checked_add(size)
-            .context("Dimensione archivio non valida")?;
+            .context(tr(Key::InvalidArchiveSize))?;
         if total_size > MAX_TOTAL_SIZE {
-            bail!("L'archivio supera la dimensione massima supportata");
+            bail!("{}", tr(Key::ArchiveTooLarge));
         }
         if names.insert(name.clone(), index).is_some()
             || folded_names
                 .insert(name.to_uppercase(), name.clone())
                 .is_some()
         {
-            bail!("L'archivio contiene percorsi duplicati o ambigui");
+            bail!("{}", tr(Key::DuplicateOrAmbiguousPaths));
         }
         raw_entries.push(RawEntry { name, size });
     }
@@ -390,11 +427,11 @@ fn process_archive(path: &Path, staging: Option<&Path>) -> Result<ProcessedArchi
     let manifest_index = required_index(&names, "manifest.json")?;
     let manifest_bytes = read_entry(&mut archive, manifest_index, MAX_MANIFEST_SIZE)?;
     let manifest: Manifest =
-        serde_json::from_slice(&manifest_bytes).context("Manifest dell'archivio non valido")?;
+        serde_json::from_slice(&manifest_bytes).context(tr(Key::InvalidManifest))?;
     if !matches!(manifest.format.as_str(), FORMAT | LEGACY_FORMAT)
         || manifest.format_version != FORMAT_VERSION
     {
-        bail!("Versione o formato dell'archivio non supportato");
+        bail!("{}", tr(Key::UnsupportedArchiveFormat));
     }
     let preferences_index = required_index(&names, "preferences.json")?;
     let preferences: Preferences = serde_json::from_slice(&read_entry(
@@ -402,28 +439,28 @@ fn process_archive(path: &Path, staging: Option<&Path>) -> Result<ProcessedArchi
         preferences_index,
         MAX_MANIFEST_SIZE,
     )?)
-    .context("Preferenze dell'archivio non valide")?;
+    .context(tr(Key::InvalidArchivePreferences))?;
 
     let mut expected = HashSet::from(["manifest.json".to_owned(), "preferences.json".to_owned()]);
     for entry in &manifest.entries {
         validate_archive_path(&entry.path)?;
         if !entry.path.starts_with("data/") || !expected.insert(entry.path.clone()) {
-            bail!("Il manifest contiene un percorso non valido o duplicato");
+            bail!("{}", tr(Key::ManifestInvalidOrDuplicatePath));
         }
     }
     for raw in &raw_entries {
         if !expected.contains(&raw.name) {
-            bail!("Il file {} non è dichiarato nel manifest", raw.name);
+            bail!("{}", trf(Key::FileNotInManifest, &[("name", &raw.name)]));
         }
         let expected_entry = manifest.entries.iter().find(|entry| entry.path == raw.name);
         if let Some(expected_entry) = expected_entry
             && expected_entry.size != raw.size
         {
-            bail!("La dimensione di {} non corrisponde al manifest", raw.name);
+            bail!("{}", trf(Key::FileSizeMismatch, &[("name", &raw.name)]));
         }
     }
     if raw_entries.len() != expected.len() {
-        bail!("L'archivio è incompleto");
+        bail!("{}", tr(Key::IncompleteArchive));
     }
 
     let mut list_count = 0;
@@ -436,13 +473,13 @@ fn process_archive(path: &Path, staging: Option<&Path>) -> Result<ProcessedArchi
         let index = required_index(&names, &entry.path)?;
         let bytes = read_entry(&mut archive, index, MAX_ENTRY_SIZE)?;
         if bytes.len() as u64 != entry.size || hash(&bytes) != entry.sha256 {
-            bail!("Il checksum di {} non corrisponde", entry.path);
+            bail!("{}", trf(Key::ChecksumMismatch, &[("name", &entry.path)]));
         }
         processed_size = processed_size
             .checked_add(bytes.len() as u64)
-            .context("Dimensione archivio non valida")?;
+            .context(tr(Key::InvalidArchiveSize))?;
         if processed_size > MAX_TOTAL_SIZE {
-            bail!("L'archivio supera la dimensione massima supportata");
+            bail!("{}", tr(Key::ArchiveTooLarge));
         }
         validate_data_entry(&entry.path, &bytes, &mut list_count)?;
         if is_active_list_archive_path(&entry.path) {
@@ -466,23 +503,27 @@ fn process_archive(path: &Path, staging: Option<&Path>) -> Result<ProcessedArchi
         }
         if let Some(staging) = staging {
             let output = staging.join(&entry.path);
-            let parent = output
-                .parent()
-                .context("Percorso di ripristino non valido")?;
+            let parent = output.parent().context(tr(Key::InvalidRestorePath))?;
             fs::create_dir_all(parent)?;
             fs::write(&output, bytes)
-                .with_context(|| format!("Impossibile estrarre {}", entry.path))?;
+                .with_context(|| trf(Key::ExtractEntryFailed, &[("name", &entry.path)]))?;
         }
     }
     if list_count == 0 {
-        bail!("L'archivio non contiene liste ripristinabili");
+        bail!("{}", tr(Key::NoRestorableLists));
     }
     let mut warnings = Vec::new();
     if missing_ids > 0 {
-        warnings.push(format!("{missing_ids} attività senza ID esplicito"));
+        warnings.push(trf(
+            Key::TasksWithoutExplicitId,
+            &[("count", &missing_ids.to_string())],
+        ));
     }
     if duplicate_ids > 0 {
-        warnings.push(format!("{duplicate_ids} riferimenti a ID duplicati"));
+        warnings.push(trf(
+            Key::DuplicateIdReferences,
+            &[("count", &duplicate_ids.to_string())],
+        ));
     }
 
     Ok(ProcessedArchive {
@@ -506,11 +547,11 @@ fn validate_data_entry(path: &str, bytes: &[u8], list_count: &mut usize) -> Resu
     let is_root_file = !relative.contains('/');
     let is_text = relative.ends_with(".txt") || relative.ends_with(".notes.md");
     if (is_root_file && is_text) || relative == "ordering.json" {
-        std::str::from_utf8(bytes).with_context(|| format!("{path} non contiene testo UTF-8"))?;
+        std::str::from_utf8(bytes).with_context(|| trf(Key::NotUtf8, &[("path", path)]))?;
     }
     if relative == "ordering.json" {
         serde_json::from_slice::<crate::ordering::Ordering>(bytes)
-            .context("Il file ordering.json non è valido")?;
+            .context(tr(Key::InvalidOrderingFile))?;
     }
     Ok(())
 }
@@ -521,9 +562,9 @@ fn read_entry(archive: &mut ZipArchive<File>, index: usize, limit: u64) -> Resul
     entry
         .take(limit + 1)
         .read_to_end(&mut bytes)
-        .context("Impossibile leggere una voce dell'archivio")?;
+        .context(tr(Key::ReadArchiveEntry))?;
     if bytes.len() as u64 > limit {
-        bail!("Una voce dell'archivio supera la dimensione massima");
+        bail!("{}", tr(Key::EntryTooLarge));
     }
     Ok(bytes)
 }
@@ -532,19 +573,26 @@ fn required_index(names: &HashMap<String, usize>, name: &str) -> Result<usize> {
     names
         .get(name)
         .copied()
-        .with_context(|| anyhow!("Voce mancante nell'archivio: {name}"))
+        .with_context(|| anyhow!("{}", trf(Key::MissingArchiveEntry, &[("name", name)])))
 }
 
 fn verify_restored(destination: &Path, manifest: &Manifest) -> Result<()> {
     for entry in &manifest.entries {
         let relative = entry.path.strip_prefix("data/").unwrap_or(&entry.path);
         let path = destination.join(relative);
-        let bytes = fs::read(&path)
-            .with_context(|| format!("Impossibile verificare {}", path.display()))?;
+        let bytes = fs::read(&path).with_context(|| {
+            trf(
+                Key::CannotVerifyPath,
+                &[("path", &path.display().to_string())],
+            )
+        })?;
         if bytes.len() as u64 != entry.size || hash(&bytes) != entry.sha256 {
             bail!(
-                "Verifica del ripristino non riuscita per {}",
-                path.display()
+                "{}",
+                trf(
+                    Key::RestoreVerificationFailed,
+                    &[("path", &path.display().to_string())]
+                )
             );
         }
     }
@@ -554,24 +602,22 @@ fn verify_restored(destination: &Path, manifest: &Manifest) -> Result<()> {
 fn ensure_empty_destination(destination: &Path) -> Result<()> {
     if destination.exists() {
         if !destination.is_dir() {
-            bail!("La destinazione non è una cartella");
+            bail!("{}", tr(Key::DestinationNotFolder));
         }
         if fs::read_dir(destination)?.next().is_some() {
-            bail!("La cartella di destinazione deve essere vuota");
+            bail!("{}", tr(Key::DestinationNotEmpty));
         }
     } else {
         let parent = usable_parent(destination)?;
         if !parent.is_dir() {
-            bail!("La cartella genitrice della destinazione non esiste");
+            bail!("{}", tr(Key::DestinationParentMissing));
         }
     }
     Ok(())
 }
 
 fn usable_parent(path: &Path) -> Result<&Path> {
-    let parent = path
-        .parent()
-        .context("Percorso di destinazione non valido")?;
+    let parent = path.parent().context(tr(Key::InvalidDestinationPath))?;
     Ok(if parent.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -588,7 +634,7 @@ fn validate_archive_path(path: &str) -> Result<()> {
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..")
     {
-        bail!("Percorso archivio non valido: {path}");
+        bail!("{}", trf(Key::InvalidArchivePath, &[("path", path)]));
     }
     let candidate = Path::new(path);
     if candidate.is_absolute()
@@ -596,7 +642,7 @@ fn validate_archive_path(path: &str) -> Result<()> {
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
     {
-        bail!("Percorso archivio non valido: {path}");
+        bail!("{}", trf(Key::InvalidArchivePath, &[("path", path)]));
     }
     for part in path.split('/') {
         if part.ends_with([' ', '.'])
@@ -605,7 +651,7 @@ fn validate_archive_path(path: &str) -> Result<()> {
                 .any(|character| character.is_control() || "<>:\"|?*".contains(character))
             || is_reserved_windows_name(part)
         {
-            bail!("Nome file non compatibile nell'archivio: {part}");
+            bail!("{}", trf(Key::IncompatibleFileName, &[("part", part)]));
         }
     }
     Ok(())
@@ -775,7 +821,7 @@ mod tests {
         let error = restore_archive(&archive, &destination)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("deve essere vuota"));
+        assert!(error.contains("must be empty"));
         assert_eq!(
             fs::read_to_string(destination.join("keep.txt")).unwrap(),
             "originale"
@@ -820,7 +866,7 @@ mod tests {
         archive.finish().unwrap();
 
         let error = inspect_archive(&path).unwrap_err().to_string();
-        assert!(error.contains("Percorso archivio non valido"));
+        assert!(error.contains("Invalid archive path"));
         assert!(!directory.path().join("outside.txt").exists());
     }
 
@@ -849,7 +895,7 @@ mod tests {
         output.finish().unwrap();
 
         let error = inspect_archive(&output_path).unwrap_err().to_string();
-        assert!(error.contains("dimensione") || error.contains("checksum"));
+        assert!(error.contains("size") || error.contains("checksum"));
     }
 
     #[test]
@@ -907,10 +953,7 @@ mod tests {
         let error = create_archive(&source, &archive, options(ArchiveKind::Backup))
             .unwrap_err()
             .to_string();
-        assert!(
-            error.contains("Nome file non compatibile")
-                || error.contains("Percorso archivio non valido")
-        );
+        assert!(error.contains("Incompatible file name") || error.contains("Invalid archive path"));
         assert!(!archive.exists());
     }
 
@@ -926,7 +969,7 @@ mod tests {
         let error = create_archive(&source, &archive, options(ArchiveKind::Backup))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("collegamento simbolico"));
+        assert!(error.contains("Symbolic link"));
         assert!(!archive.exists());
     }
 }

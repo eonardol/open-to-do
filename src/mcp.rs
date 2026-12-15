@@ -11,7 +11,10 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{AppSettings, Storage, Task, TaskList, ViewFilter};
+use crate::{
+    AppSettings, Storage, Task, TaskList, ViewFilter,
+    i18n::{Key, tr, trf},
+};
 
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 500;
@@ -274,14 +277,14 @@ fn data_dir_from_args(args: &[String]) -> Result<Option<PathBuf>> {
     while let Some(arg) = args.next() {
         if let Some(value) = arg.strip_prefix("--data-dir=") {
             if value.is_empty() {
-                return Err(anyhow!("--data-dir richiede un percorso"));
+                return Err(anyhow!("{}", tr(Key::DataDirRequiresPath)));
             }
             return Ok(Some(PathBuf::from(value)));
         }
         if arg == "--data-dir" {
-            let value = args.next().context("--data-dir richiede un percorso")?;
+            let value = args.next().context(tr(Key::DataDirRequiresPath))?;
             if value.is_empty() {
-                return Err(anyhow!("--data-dir richiede un percorso"));
+                return Err(anyhow!("{}", tr(Key::DataDirRequiresPath)));
             }
             return Ok(Some(PathBuf::from(value)));
         }
@@ -293,17 +296,14 @@ fn run(root: PathBuf) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("Impossibile avviare il runtime MCP")?;
+        .context(tr(Key::StartMcpRuntime))?;
     runtime.block_on(async move {
         let server = OpenToDoMcp::new(root);
         let service = server
             .serve(stdio_pipes())
             .await
-            .context("Impossibile avviare il server MCP")?;
-        service
-            .waiting()
-            .await
-            .context("Server MCP terminato con errore")?;
+            .context(tr(Key::StartMcpServer))?;
+        service.waiting().await.context(tr(Key::McpServerFailed))?;
         Ok(())
     })
 }
@@ -407,7 +407,7 @@ fn build_task_detail(
     let list = find_list(lists, &request.list)?;
     let task = list
         .task(&request.id)
-        .ok_or_else(|| format!("Attività non trovata: {}", request.id))?;
+        .ok_or_else(|| trf(Key::TaskNotFound, &[("id", &request.id)]))?;
     Ok(TaskDetail::from_task(list, task))
 }
 
@@ -416,12 +416,12 @@ fn find_list<'a>(lists: &'a [TaskList], name: &str) -> std::result::Result<&'a T
     lists
         .iter()
         .find(|list| list.name.to_lowercase() == name || list.file_name.to_lowercase() == name)
-        .ok_or_else(|| format!("Lista non trovata: {name}"))
+        .ok_or_else(|| trf(Key::ListNotFound, &[("name", &name)]))
 }
 
 fn parse_date(value: &str) -> std::result::Result<NaiveDate, String> {
     NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-        .map_err(|_| format!("Data non valida: {value}. Usa il formato YYYY-MM-DD"))
+        .map_err(|_| trf(Key::InvalidDate, &[("value", value)]))
 }
 
 fn format_date(date: Option<NaiveDate>) -> Option<String> {
@@ -585,7 +585,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(error.contains("Lista non trovata"));
+        assert!(error.contains("List not found"));
 
         let error = build_task_detail(
             &lists(),
@@ -595,7 +595,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(error.contains("Attività non trovata"));
+        assert!(error.contains("Task not found"));
     }
 
     #[test]

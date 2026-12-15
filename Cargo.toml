@@ -1,6 +1,6 @@
 [package]
 name = "open-to-do"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 description = "Un gestore di attività locale e interoperabile basato su todo.txt"
 license = "MIT"
@@ -15,16 +15,20 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 smol = "2.0"
+sys-locale = "0.3"
 tempfile = "3.23"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 uuid = { version = "1.18", features = ["v4"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 zbus = { version = "5.19", features = ["blocking-api"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
 windows = { version = "0.101", features = [
     "Data_Xml_Dom",
     "UI_Notifications",

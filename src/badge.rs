@@ -37,6 +37,7 @@ mod platform {
     use zbus::{blocking::Connection, zvariant::Value};
 
     use super::DESKTOP_FILE_ID;
+    use crate::i18n::{Key, tr};
 
     const OBJECT_PATH: &str = "/com/canonical/unity/launcherentry/1";
     const INTERFACE: &str = "com.canonical.Unity.LauncherEntry";
@@ -49,10 +50,11 @@ mod platform {
     impl PlatformBadge {
         pub fn new(_: Option<isize>) -> Self {
             let (sender, receiver) = mpsc::channel();
+            let thread_error = tr(Key::BadgeThreadStart);
             thread::Builder::new()
                 .name("open-to-do-launcher-badge".into())
                 .spawn(move || emit_updates(receiver))
-                .expect("impossibile avviare il thread del badge");
+                .expect(thread_error);
             Self {
                 sender,
                 last_count: None,
@@ -208,7 +210,10 @@ mod platform {
             if count == 0 {
                 return taskbar.SetOverlayIcon(hwnd, HICON::default(), PCWSTR::null());
             }
-            let description = wide(&format!("{count} attività in scadenza o scadute"));
+            let description = wide(&crate::i18n::trf(
+                crate::i18n::Key::BadgeDescription,
+                &[("count", &count.to_string())],
+            ));
             let icon = draw_badge_icon(hwnd, count)?;
             let result = taskbar.SetOverlayIcon(hwnd, icon, PCWSTR(description.as_ptr()));
             let _ = DestroyIcon(icon);

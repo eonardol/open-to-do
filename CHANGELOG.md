@@ -1,30 +1,46 @@
 # Changelog
 
+## [1.3.0] - 2026-12-15
+
+### Added
+
+- Internationalized GUI in Italian, Spanish, English, German and French, with automatic system language detection and English fallback; override with `OPEN_TO_DO_LANG`.
+- Lightweight update check through GitHub Releases, with status, release-page button and a Settings option to disable automatic checks.
+- Localized diagnostic messages across storage, transfer, MCP, badge and startup paths.
+
+### Changed
+
+- The watcher no longer forces a UI redraw on every poll when there are no external changes.
+- Deleting a task now saves ordering data only when it actually contains the removed task.
+- Adding a task now clears the input and selects the task only after a successful save.
+- Note loading avoids reading the notes file twice per list.
+- README and CHANGELOG are now in English; README includes a screenshot.
+
 ## [1.2.0] - 2026-12-14
 
-### Modifiche
+### Changed
 
-- Rimosso "Apri dettagli" dal menu contestuale delle attività: il pannello dettagli si apre selezionando direttamente l'attività.
+- Removed “Open details” from the task context menu: the details panel opens by selecting the task directly.
 
 ## [1.1.0] - 2026-12-14
 
-### Modifiche
+### Changed
 
-- Rinnovata l'icona dell'applicazione con una spunta stilizzata, ispirata a Microsoft To Do ma con colori, proporzioni e smussi originali.
-- Aggiornati gli asset Windows (tile MSIX e icona) e il colore di sfondo del pacchetto.
-- La versione portabile per Windows non apre più una finestra console (DOS) all'avvio: il binario usa il sottosistema grafico e la modalità MCP su stdio continua a funzionare.
+- Redesigned the application icon with a stylized check mark inspired by Microsoft To Do, with original colors, proportions and rounded corners.
+- Updated Windows assets (MSIX tile and icon) and the package background color.
+- The portable Windows build no longer opens a console (DOS) window at startup: the binary uses the GUI subsystem while MCP mode over stdio continues to work.
 
 ## [1.0.0] - 2026-12-11
 
-### Aggiunte
+### Added
 
-- Prima release pubblica con il nome Open To Do.
-- Gestione locale di liste e attività in formato todo.txt, con note e passaggi Markdown.
-- Viste intelligenti, ricerca, scadenze, ricorrenze, importanza e ordinamento manuale.
-- Tema chiaro e scuro, cartella dati configurabile e badge delle scadenze.
-- Finestra Impostazioni con numero di versione.
-- Backup completi ed esportazioni portabili in ZIP con manifest e checksum SHA-256.
-- Ripristino verificato in una cartella nuova o vuota, senza sovrascrivere i dati correnti.
-- Compatibilità con archivi, impostazioni e dati delle precedenti installazioni Giorno.
-- Server MCP locale in sola lettura su stdio, integrato nel binario e nell'AppImage.
-- Pacchetti release per Linux x86_64 e Windows x86_64: AppImage, archivio con installer, ZIP portabile e MSIX con firma opzionale.
+- First public release under the name Open To Do.
+- Local management of lists and tasks in todo.txt format, with Markdown notes and steps.
+- Smart views, search, due dates, recurrence, importance and manual ordering.
+- Light and dark theme, configurable data folder and due-date badge.
+- Settings window with the application version.
+- Full backups and portable exports in ZIP with manifest and SHA-256 checksums.
+- Verified restore into a new or empty folder without overwriting current data.
+- Compatibility with archives, settings and data from previous Giorno installations.
+- Local read-only MCP server over stdio, integrated into the binary and the AppImage.
+- Release packages for Linux x86_64 and Windows x86_64: AppImage, archive with installer, portable ZIP and MSIX with optional signing.

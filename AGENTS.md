@@ -1,6 +1,6 @@
 # Open To Do — documento di progetto e handoff per agenti
 
-Ultimo aggiornamento: 2026-12-14
+Ultimo aggiornamento: 2026-12-15
 
 Questo documento descrive lo stato reale del progetto e le decisioni già prese. Va letto prima di modificare il codice, soprattutto prima di toccare persistenza, ordinamento, badge o packaging.
 
@@ -18,7 +18,7 @@ Obiettivi principali:
 
 ## Stato attuale
 
-Versione corrente: **1.2.0**. Applicazione funzionante su Linux/KDE Wayland, con release automation predisposta per GitHub.
+Versione corrente: **1.3.0**. Applicazione funzionante su Linux/KDE Wayland, con release automation predisposta per GitHub.
 
 Funzionalità presenti:
 
@@ -36,10 +36,12 @@ Funzionalità presenti:
 - backup completi, export portabile e restore sicuro in ZIP;
 - badge scadenze;
 - server MCP locale in sola lettura su stdio;
+- interfaccia localizzata in italiano, spagnolo, inglese, tedesco e francese con rilevamento lingua di sistema;
+- controllo aggiornamenti tramite GitHub Releases;
 - changelog in `CHANGELOG.md`;
 - packaging Linux e Windows con GitHub Release attivata dai tag di versione.
 
-Test automatici attuali: 42, tutti superati.
+Test automatici attuali: 45, tutti superati.
 
 Il repository locale non è inizializzato come repository Git. Non eseguire operazioni Git senza prima verificare.
 
@@ -104,6 +106,8 @@ Il processo resta in attesa di messaggi JSON-RPC su stdin/stdout.
 | --- | --- |
 | `src/main.rs` | dispatch `--mcp`, bootstrap GPUI, finestra 1280x800, `app_id = "dev.opentodo.OpenToDo"` |
 | `src/mcp.rs` | server MCP stdio in sola lettura con tool `list_lists`, `list_tasks`, `get_task` |
+| `src/i18n.rs` | stringhe localizzate IT/ES/EN/DE/FR e rilevamento lingua di sistema |
+| `src/updates.rs` | controllo versione tramite GitHub Releases con timeout e confronto semver |
 | `src/ui.rs` | tutta la UI, viste, dettagli, menu contestuale, drag/drop, watcher, dialoghi |
 | `src/model.rs` | `Task`, `Step`, `Recurrence`, `TaskList`, `ViewFilter`, lista predefinita |
 | `src/todo_txt.rs` | parsing e serializzazione `todo.txt` e note/passaggi |
@@ -324,14 +328,14 @@ Lo script installa binario, desktop entry e icone sotto `$HOME/.local`; un altro
 `packaging/linux/build-appimage.sh` crea un AppDir sotto `target/appimage/`, copia binario, `AppRun`, desktop entry e icona, quindi genera `dist/open-to-do-X.Y.Z-linux-x86_64.AppImage`.
 
 ```bash
-VERSION=1.2.0 APPIMAGETOOL=/percorso/appimagetool packaging/linux/build-appimage.sh
+VERSION=1.3.0 APPIMAGETOOL=/percorso/appimagetool packaging/linux/build-appimage.sh
 ```
 
 La workflow scarica `appimagetool-x86_64.AppImage` dalla release `continuous` ufficiale e lo esegue con `APPIMAGE_EXTRACT_AND_RUN=1`, così non richiede FUSE nel runner. L'AppImage usa le librerie grafiche e di sistema della distribuzione host.
 
 ## Release
 
-La versione corrente è `1.2.0`. Il tag deve essere `vX.Y.Z` e deve corrispondere a `Cargo.toml` e al manifest MSIX `X.Y.Z.0`. La procedura completa è in `RELEASING.md`.
+La versione corrente è `1.3.0`. Il tag deve essere `vX.Y.Z` e deve corrispondere a `Cargo.toml` e al manifest MSIX `X.Y.Z.0`. La procedura completa è in `RELEASING.md`.
 
 Il push di un tag `vX.Y.Z` avvia `.github/workflows/release.yml`, che verifica l'allineamento di tag, Cargo, MSIX e changelog, esegue i test sul job Linux e pubblica:
 

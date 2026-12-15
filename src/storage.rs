@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{
+    i18n::{Key, tr, trf},
     model::TaskList,
     ordering::Ordering,
     todo_txt::{parse_notes, parse_tasks, serialize_notes, serialize_tasks},
@@ -32,8 +33,12 @@ struct PendingWrite {
 
 impl Storage {
     pub fn open(root: PathBuf) -> Result<Self> {
-        fs::create_dir_all(&root)
-            .with_context(|| format!("Impossibile creare {}", root.display()))?;
+        fs::create_dir_all(&root).with_context(|| {
+            trf(
+                Key::CannotCreatePath,
+                &[("path", &root.display().to_string())],
+            )
+        })?;
         let mut storage = Self {
             root,
             snapshots: HashMap::new(),
@@ -48,7 +53,13 @@ impl Storage {
 
     pub fn open_read_only(root: PathBuf) -> Result<Self> {
         if !root.is_dir() {
-            bail!("La cartella dati non esiste: {}", root.display());
+            bail!(
+                "{}",
+                trf(
+                    Key::DataFolderMissing,
+                    &[("path", &root.display().to_string())]
+                )
+            );
         }
         let mut storage = Self {
             root,
@@ -69,8 +80,12 @@ impl Storage {
         let ordering = if content.is_empty() {
             Ordering::default()
         } else {
-            serde_json::from_str(&content)
-                .with_context(|| format!("Impossibile leggere {}", path.display()))?
+            serde_json::from_str(&content).with_context(|| {
+                trf(
+                    Key::CannotReadPath,
+                    &[("path", &path.display().to_string())],
+                )
+            })?
         };
         self.ordering_snapshot = Some(hash(&content));
         Ok(ordering)
@@ -95,15 +110,17 @@ impl Storage {
         let mut snapshots = HashMap::new();
         for path in self.list_paths()? {
             let content = read_optional(&path)?;
-            let mut notes = parse_notes(&read_optional(&notes_path_for(&path))?);
+            let notes_path = notes_path_for(&path);
+            let notes_content = read_optional(&notes_path)?;
+            let mut notes = parse_notes(&notes_content);
             let file_name = path
                 .file_name()
-                .context("Nome lista non valido")?
+                .context(tr(Key::InvalidListName))?
                 .to_string_lossy()
                 .into_owned();
             let name = path
                 .file_stem()
-                .context("Nome lista non valido")?
+                .context(tr(Key::InvalidListName))?
                 .to_string_lossy()
                 .into_owned();
             let mut tasks = parse_tasks(&content);
@@ -114,8 +131,7 @@ impl Storage {
                 }
             }
             snapshots.insert(path.clone(), hash(&content));
-            let notes_path = notes_path_for(&path);
-            snapshots.insert(notes_path.clone(), hash(&read_optional(&notes_path)?));
+            snapshots.insert(notes_path, hash(&notes_content));
             lists.push(TaskList {
                 name,
                 file_name,
@@ -166,7 +182,7 @@ impl Storage {
     pub fn create_list(&mut self, name: &str) -> Result<TaskList> {
         let name = sanitize_name(name);
         if name.is_empty() {
-            bail!("Il nome della lista non può essere vuoto");
+            bail!("{}", tr(Key::EmptyListName));
         }
         let mut candidate = name.clone();
         let mut counter = 2;
@@ -181,7 +197,7 @@ impl Storage {
 
     pub fn delete_list(&mut self, list: &TaskList) -> Result<()> {
         if list.is_default() {
-            bail!("La lista predefinita Attività non può essere eliminata");
+            bail!("{}", tr(Key::DefaultListUndeletable));
         }
         let trash = self.root.join(".trash");
         fs::create_dir_all(&trash)?;
@@ -193,7 +209,7 @@ impl Storage {
             if path.exists() {
                 let file_name = path
                     .file_name()
-                    .context("Nome file non valido")?
+                    .context(tr(Key::InvalidFileName))?
                     .to_string_lossy();
                 fs::rename(&path, trash.join(format!("{stamp}-{file_name}")))?;
             }
@@ -248,7 +264,7 @@ impl Storage {
     fn save_new(&mut self, list: &TaskList) -> Result<()> {
         let path = self.root.join(&list.file_name);
         if path.exists() {
-            bail!("La lista {} esiste già", list.name);
+            bail!("{}", trf(Key::ListExists, &[("name", &list.name)]));
         }
         atomic_write(&path, &serialize_tasks(&list.tasks))?;
         self.snapshots
@@ -282,8 +298,11 @@ impl Storage {
             let conflict = conflict_path(path);
             atomic_write(&conflict, content)?;
             return Err(anyhow!(
-                "Conflitto con una modifica esterna. La versione locale è stata salvata in {}",
-                conflict.display()
+                "{}",
+                trf(
+                    Key::ConflictSaved,
+                    &[("path", &conflict.display().to_string())]
+                )
             ));
         }
         Ok(())
@@ -291,7 +310,12 @@ impl Storage {
 
     fn list_paths(&self) -> Result<Vec<PathBuf>> {
         let mut paths = fs::read_dir(&self.root)
-            .with_context(|| format!("Impossibile leggere {}", self.root.display()))?
+            .with_context(|| {
+                trf(
+                    Key::CannotReadPath,
+                    &[("path", &self.root.display().to_string())],
+                )
+            })?
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
             .filter(|path| {
                 path.extension().is_some_and(|extension| extension == "txt")
@@ -347,11 +371,17 @@ impl Storage {
     }
 }
 
+fn default_check_updates() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
     pub storage_root: PathBuf,
     #[serde(default)]
     pub dark_theme: bool,
+    #[serde(default = "default_check_updates")]
+    pub check_updates: bool,
 }
 
 impl AppSettings {
@@ -416,6 +446,7 @@ fn load_settings(
         .unwrap_or_else(|| AppSettings {
             storage_root: choose_storage_root(current_root, legacy_root),
             dark_theme: false,
+            check_updates: true,
         })
 }
 
@@ -441,7 +472,12 @@ fn read_optional(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(content) => Ok(content),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(error).with_context(|| format!("Impossibile leggere {}", path.display())),
+        Err(error) => Err(error).with_context(|| {
+            trf(
+                Key::CannotReadPath,
+                &[("path", &path.display().to_string())],
+            )
+        }),
     }
 }
 
@@ -457,9 +493,7 @@ fn write_content(path: &Path, content: &str) -> Result<()> {
 }
 
 fn atomic_write(path: &Path, content: &str) -> Result<()> {
-    let parent = path
-        .parent()
-        .context("Percorso di salvataggio non valido")?;
+    let parent = path.parent().context(tr(Key::InvalidSavePath))?;
     fs::create_dir_all(parent)?;
     let mut temporary = NamedTempFile::new_in(parent)?;
     temporary.write_all(content.as_bytes())?;
@@ -467,7 +501,12 @@ fn atomic_write(path: &Path, content: &str) -> Result<()> {
     temporary
         .persist(path)
         .map_err(|error| error.error)
-        .with_context(|| format!("Impossibile salvare {}", path.display()))?;
+        .with_context(|| {
+            trf(
+                Key::CannotSavePath,
+                &[("path", &path.display().to_string())],
+            )
+        })?;
     Ok(())
 }
 
@@ -544,7 +583,7 @@ mod tests {
             .unwrap();
 
         let error = storage.delete_list(&default).unwrap_err().to_string();
-        assert!(error.contains("non può essere eliminata"));
+        assert!(error.contains("cannot be deleted"));
         assert!(directory.path().join(&default.file_name).exists());
 
         let custom = storage.create_list("Casa").unwrap();
@@ -561,7 +600,7 @@ mod tests {
         fs::write(&path, "Modifica da Android\n").unwrap();
         lists[0].tasks.push(Task::new("Modifica desktop"));
         let error = storage.save_list(&lists[0]).unwrap_err().to_string();
-        assert!(error.contains("Conflitto"));
+        assert!(error.contains("Conflict"));
         assert_eq!(fs::read_to_string(path).unwrap(), "Modifica da Android\n");
         assert!(storage.has_external_changes().unwrap());
     }
@@ -608,7 +647,7 @@ mod tests {
             .save_ordering(&Ordering::default())
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Conflitto"));
+        assert!(error.contains("Conflict"));
         assert_eq!(fs::read_to_string(path).unwrap(), external);
     }
 
@@ -662,7 +701,7 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("Conflitto"));
+        assert!(error.contains("Conflict"));
         assert_eq!(fs::read_to_string(first_path).unwrap(), first_original);
         assert_eq!(
             fs::read_to_string(second_path).unwrap(),
@@ -684,6 +723,7 @@ mod tests {
             serde_json::from_str(r#"{"storage_root":"/tmp/liste"}"#).unwrap();
         assert_eq!(settings.storage_root, PathBuf::from("/tmp/liste"));
         assert!(!settings.dark_theme);
+        assert!(settings.check_updates);
     }
 
     #[test]
@@ -702,6 +742,7 @@ mod tests {
             serde_json::to_string(&AppSettings {
                 storage_root: custom.clone(),
                 dark_theme: true,
+                check_updates: true,
             })
             .unwrap(),
         )
@@ -728,6 +769,7 @@ mod tests {
             serde_json::to_string(&AppSettings {
                 storage_root: current_root.clone(),
                 dark_theme: false,
+                check_updates: true,
             })
             .unwrap(),
         )
@@ -737,6 +779,7 @@ mod tests {
             serde_json::to_string(&AppSettings {
                 storage_root: directory.path().join("old-custom"),
                 dark_theme: true,
+                check_updates: true,
             })
             .unwrap(),
         )
