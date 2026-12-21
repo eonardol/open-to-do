@@ -18,7 +18,7 @@ Obiettivi principali:
 
 ## Stato attuale
 
-Versione corrente: **1.3.1**. Applicazione funzionante su Linux/KDE Wayland, con release automation predisposta per GitHub.
+Versione corrente: **1.3.2**. Applicazione funzionante su Linux/KDE Wayland, con release automation predisposta per GitHub.
 
 Funzionalità presenti:
 
@@ -328,14 +328,14 @@ Lo script installa binario, desktop entry e icone sotto `$HOME/.local`; un altro
 `packaging/linux/build-appimage.sh` crea un AppDir sotto `target/appimage/`, copia binario, `AppRun`, desktop entry e icona, quindi genera `dist/open-to-do-X.Y.Z-linux-x86_64.AppImage`.
 
 ```bash
-VERSION=1.3.1 APPIMAGETOOL=/percorso/appimagetool packaging/linux/build-appimage.sh
+VERSION=1.3.2 APPIMAGETOOL=/percorso/appimagetool packaging/linux/build-appimage.sh
 ```
 
 La workflow scarica `appimagetool-x86_64.AppImage` dalla release `continuous` ufficiale e lo esegue con `APPIMAGE_EXTRACT_AND_RUN=1`, così non richiede FUSE nel runner. L'AppImage usa le librerie grafiche e di sistema della distribuzione host.
 
 ## Release
 
-La versione corrente è `1.3.1`. Il tag deve essere `vX.Y.Z` e deve corrispondere a `Cargo.toml` e al manifest MSIX `X.Y.Z.0`. La procedura completa è in `RELEASING.md`.
+La versione corrente è `1.3.2`. Il tag deve essere `vX.Y.Z` e deve corrispondere a `Cargo.toml` e al manifest MSIX `X.Y.Z.0`. La procedura completa è in `RELEASING.md`.
 
 Il push di un tag `vX.Y.Z` avvia `.github/workflows/release.yml`, che verifica l'allineamento di tag, Cargo, MSIX e changelog, esegue i test sul job Linux e pubblica:
 

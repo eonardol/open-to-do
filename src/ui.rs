@@ -101,6 +101,8 @@ pub struct OpenToDoApp {
     search: Entity<InputState>,
     new_list: Entity<InputState>,
     new_step: Entity<InputState>,
+    detail_step: Entity<InputState>,
+    editing_step: Option<usize>,
     detail_title: Entity<InputState>,
     detail_due: Entity<DatePickerState>,
     detail_notes: Entity<TextareaState>,
@@ -153,6 +155,8 @@ impl OpenToDoApp {
             cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::NewListPlaceholder)));
         let new_step =
             cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::AddStepPlaceholder)));
+        let detail_step =
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::StepTitlePlaceholder)));
         let detail_title =
             cx.new(|cx| InputState::new(window, cx).placeholder(lang.t(Key::TaskTitlePlaceholder)));
         let detail_due = cx.new(|cx| DatePickerState::new(window, cx).date_format("%Y-%m-%d"));
@@ -189,6 +193,13 @@ impl OpenToDoApp {
             cx.subscribe_in(&new_step, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.add_step(window, cx);
+                }
+            }),
+        );
+        subscriptions.push(
+            cx.subscribe_in(&detail_step, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.save_step_title(cx);
                 }
             }),
         );
@@ -256,6 +267,8 @@ impl OpenToDoApp {
             search,
             new_list,
             new_step,
+            detail_step,
+            editing_step: None,
             detail_title,
             detail_due,
             detail_notes,
@@ -364,6 +377,7 @@ impl OpenToDoApp {
                                     } else {
                                         this.selected = None;
                                         this.detail_loaded = None;
+                                        this.editing_step = None;
                                     }
                                     this.refresh_badge();
                                 }
@@ -405,6 +419,7 @@ impl OpenToDoApp {
 
     fn select_task(&mut self, selected: TaskRef, window: &mut Window, cx: &mut Context<Self>) {
         self.save_detail_text(cx);
+        self.save_step_title(cx);
         self.selected = Some(selected);
         self.sync_detail_inputs(window, cx);
         cx.notify();
@@ -412,6 +427,7 @@ impl OpenToDoApp {
 
     fn sync_detail_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.syncing_details = true;
+        self.editing_step = None;
         self.detail_loaded = self.selected.clone();
         let task = self.selected_task();
         let title = task
@@ -444,6 +460,9 @@ impl OpenToDoApp {
             state.set_selected_index(Some(IndexPath::default().row(recurrence)), window, cx);
         });
         self.new_step.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+        });
+        self.detail_step.update(cx, |state, cx| {
             state.set_value("", window, cx);
         });
         self.syncing_details = false;
@@ -617,6 +636,55 @@ impl OpenToDoApp {
         });
     }
 
+    fn begin_edit_step(
+        &mut self,
+        index: usize,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing_step == Some(index) {
+            return;
+        }
+        self.save_step_title(cx);
+        self.editing_step = Some(index);
+        self.detail_step.update(cx, |state, cx| {
+            state.set_value(title, window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn save_step_title(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.editing_step.take() else {
+            return;
+        };
+        let title = self.detail_step.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            self.status = self.t(Key::StepTitleEmpty).to_owned();
+            cx.notify();
+            return;
+        }
+        let Some(reference) = self.selected.clone() else {
+            cx.notify();
+            return;
+        };
+        let unchanged = self
+            .task(&reference)
+            .and_then(|task| task.steps.get(index).map(|step| step.title == title))
+            .unwrap_or(true);
+        if unchanged {
+            cx.notify();
+            return;
+        }
+        self.mutate_task(&reference, cx, |task, _| {
+            if let Some(step) = task.steps.get_mut(index) {
+                step.title = title;
+            }
+            None
+        });
+    }
+
     fn add_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.new_step.read(cx).value().trim().to_owned();
         let Some(reference) = self.selected.clone() else {
@@ -646,6 +714,8 @@ impl OpenToDoApp {
     }
 
     fn delete_step(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.save_step_title(cx);
+        self.editing_step = None;
         if let Some(reference) = self.selected.clone() {
             self.mutate_task(&reference, cx, |task, _| {
                 if index < task.steps.len() {
@@ -1903,6 +1973,8 @@ impl OpenToDoApp {
         if Some(&drag.task) != self.selected.as_ref() || target == Some(drag.index) {
             return;
         }
+        self.save_step_title(cx);
+        self.editing_step = None;
         self.mutate_task(&drag.task, cx, |task, _| {
             move_item_before(&mut task.steps, drag.index, target);
             None
@@ -1961,6 +2033,7 @@ impl OpenToDoApp {
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.save_detail_text(cx);
+                this.save_step_title(cx);
                 this.filter = filter.clone();
                 this.selected = None;
                 this.detail_loaded = None;
@@ -2320,6 +2393,7 @@ impl OpenToDoApp {
 
     fn details_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
+        let editing_step = self.editing_step;
         let task = self.selected_task();
         let in_my_day = task
             .as_ref()
@@ -2350,6 +2424,7 @@ impl OpenToDoApp {
                             .icon(IconName::Close)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save_detail_text(cx);
+                                this.save_step_title(cx);
                                 this.selected = None;
                                 this.detail_loaded = None;
                                 cx.notify();
@@ -2454,16 +2529,33 @@ impl OpenToDoApp {
                                                 this.toggle_step(index, *value, cx);
                                             })),
                                     )
-                                    .child(
+                                    .child(if editing_step == Some(index) {
                                         div()
                                             .flex_1()
+                                            .child(Input::new(&self.detail_step))
+                                            .into_any_element()
+                                    } else {
+                                        let edit_title = step.title.clone();
+                                        div()
+                                            .id(("edit-step", index))
+                                            .flex_1()
                                             .text_sm()
+                                            .cursor_pointer()
                                             .when(step.completed, |this| {
                                                 this.text_color(cx.theme().muted_foreground)
                                                     .line_through()
                                             })
-                                            .child(step.title.clone()),
-                                    )
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.begin_edit_step(
+                                                    index,
+                                                    edit_title.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(step.title.clone())
+                                            .into_any_element()
+                                    })
                                     .child(
                                         Button::new(("delete-step", index))
                                             .ghost()

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.2] - 2026-12-15
+
+### Fixed
+
+- Step titles can now be edited by clicking them in the details panel; changes are saved on Enter or when leaving the field, with empty titles rejected.
+
 ## [1.3.1] - 2026-12-15
 
 ### Fixed
